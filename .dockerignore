@@ -1,0 +1,12 @@
+.git
+.env
+.env.*
+source/.env
+source/.env.*
+!source/.env.example
+source/.git
+source/.agents
+source/.aws
+source/.codex
+source/AGENTS.md
+**/*_test.go

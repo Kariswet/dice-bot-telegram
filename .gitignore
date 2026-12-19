@@ -1,2 +1,4 @@
 /source/.env
 /source/AGENTS.md
+/source/deploy.bash
+/source/Dockerfile
