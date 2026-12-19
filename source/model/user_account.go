@@ -16,6 +16,7 @@ type UserAccount struct {
 	Losses             int64              `bson:"losses" json:"losses"`
 	Eggs               int64              `bson:"eggs,omitempty" json:"eggs,omitempty"`
 	Milk               int64              `bson:"milk,omitempty" json:"milk,omitempty"`
+	Wool               int64              `bson:"wool,omitempty" json:"wool,omitempty"`
 	PetLots            []PetLot           `bson:"pet_lots,omitempty" json:"pet_lots,omitempty"`
 	Loan               *Loan              `bson:"loan,omitempty" json:"loan,omitempty"`
 	BorrowBlockedUntil time.Time          `bson:"borrow_blocked_until,omitempty" json:"borrow_blocked_until,omitempty"`

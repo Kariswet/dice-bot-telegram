@@ -35,24 +35,30 @@ func TestParseCommand(t *testing.T) {
 		wantMeat    bool
 		wantOK      bool
 	}{
-		{name: "default dice", input: "/dice", wantName: "dice", wantEmoji: "🎲", wantBet: DefaultBet, wantOK: true},
-		{name: "chosen darts", input: "/roll@DiceBot 250 🎯", wantName: "roll", wantEmoji: "🎯", wantBet: 250, wantOK: true},
-		{name: "slot machine", input: "/dice 🎰", wantName: "dice", wantEmoji: "🎰", wantBet: DefaultBet, wantOK: true},
+		{name: "default play", input: "/play", wantName: "play", wantEmoji: "🎲", wantBet: DefaultBet, wantOK: true},
+		{name: "dart by name", input: "/play@DiceBot dart 250", wantName: "play", wantEmoji: "🎯", wantBet: 250, wantOK: true},
+		{name: "slot by name", input: "/play slot", wantName: "play", wantEmoji: "🎰", wantBet: DefaultBet, wantOK: true},
+		{name: "penalty maps to football", input: "/play penalty", wantName: "play", wantEmoji: "⚽", wantBet: DefaultBet, wantOK: true},
+		{name: "basket maps to basketball", input: "/play basket", wantName: "play", wantEmoji: "🏀", wantBet: DefaultBet, wantOK: true},
 		{name: "all in command", input: "/all", wantName: "all", wantEmoji: "🎲", wantAllIn: true, wantOK: true},
-		{name: "all in with emoji", input: "/dice all 🎯", wantName: "dice", wantEmoji: "🎯", wantAllIn: true, wantOK: true},
-		{name: "borrow", input: "/pinjam 500", wantName: "pinjam", wantAmount: 500, wantOK: true},
-		{name: "pay all", input: "/bayar all", wantName: "bayar", wantAll: true, wantOK: true},
+		{name: "all in with game", input: "/all dart", wantName: "all", wantEmoji: "🎯", wantAllIn: true, wantOK: true},
+		{name: "borrow", input: "/borrow 500", wantName: "borrow", wantAmount: 500, wantOK: true},
+		{name: "pay all", input: "/pay all", wantName: "pay", wantAll: true, wantOK: true},
+		{name: "debt", input: "/debt", wantName: "debt", wantOK: true},
 		{name: "pet list", input: "/pet", wantName: "pet", wantOK: true},
-		{name: "buy chicken", input: "/pet ayam", wantName: "pet", wantPetBuy: true, wantAnimal: "chicken", wantOK: true},
-		{name: "buy cow", input: "/pet sapi", wantName: "pet", wantPetBuy: true, wantAnimal: "cow", wantOK: true},
-		{name: "sell all eggs", input: "/jual telur all", wantName: "jual", wantAll: true, wantProduct: "telur", wantOK: true},
-		{name: "sell cow meat", input: "/jual daging sapi 2", wantName: "jual", wantAnimal: "cow", wantAmount: 2, wantMeat: true, wantOK: true},
-		{name: "sell chicken live", input: "/jual ternak ayam", wantName: "jual", wantAnimal: "chicken", wantAmount: 1, wantOK: true},
-		{name: "harvest", input: "/panen", wantName: "panen", wantOK: true},
+		{name: "buy chicken", input: "/pet chicken", wantName: "pet", wantPetBuy: true, wantAnimal: "chicken", wantAmount: 1, wantOK: true},
+		{name: "buy multiple cows", input: "/pet cow 4", wantName: "pet", wantPetBuy: true, wantAnimal: "cow", wantAmount: 4, wantOK: true},
+		{name: "buy sheep", input: "/pet sheep 2", wantName: "pet", wantPetBuy: true, wantAnimal: "sheep", wantAmount: 2, wantOK: true},
+		{name: "sell all eggs", input: "/sell egg all", wantName: "sell", wantAll: true, wantProduct: "egg", wantOK: true},
+		{name: "sell wool", input: "/sell wool 3", wantName: "sell", wantProduct: "wool", wantAmount: 3, wantOK: true},
+		{name: "sell cow meat", input: "/sell meat cow 2", wantName: "sell", wantAnimal: "cow", wantAmount: 2, wantMeat: true, wantOK: true},
+		{name: "sell chicken live", input: "/sell animal chicken", wantName: "sell", wantAnimal: "chicken", wantAmount: 1, wantOK: true},
+		{name: "harvest", input: "/harvest", wantName: "harvest", wantOK: true},
 		{name: "register", input: "/register", wantName: "register", wantOK: true},
-		{name: "unsupported emoji", input: "/dice 🐈"},
-		{name: "too many args", input: "/dice 🎯 extra"},
-		{name: "invalid bet", input: "/dice 0"},
+		{name: "old dice command rejected", input: "/dice"},
+		{name: "unsupported emoji", input: "/play 🐈"},
+		{name: "too many args", input: "/play dart extra"},
+		{name: "invalid bet", input: "/play 0"},
 		{name: "not command", input: "🎲"},
 		{name: "help", input: "/help", wantName: "help", wantOK: true},
 	}
@@ -125,9 +131,9 @@ func TestCalculatePetProductionCountsCompleteTwelveHourCycles(t *testing.T) {
 		{Type: "duck", Count: 1, ProductionAt: now.Add(-48 * time.Hour)},
 	}
 
-	eggs, milk, updated := calculatePetProduction(lots, now)
-	if eggs != 4 || milk != 0 {
-		t.Fatalf("calculatePetProduction() = (%d eggs, %d milk), want (4, 0)", eggs, milk)
+	eggs, milk, wool, updated := calculatePetProduction(lots, now)
+	if eggs != 4 || milk != 0 || wool != 0 {
+		t.Fatalf("calculatePetProduction() = (%d eggs, %d milk, %d wool), want (4, 0, 0)", eggs, milk, wool)
 	}
 	if want := now.Add(-time.Hour); !updated[0].ProductionAt.Equal(want) {
 		t.Errorf("first production time = %v, want %v", updated[0].ProductionAt, want)
@@ -143,14 +149,23 @@ func TestCalculatePetProductionCountsCompleteTwelveHourCycles(t *testing.T) {
 func TestCowProducesMilkEveryTwelveHours(t *testing.T) {
 	now := time.Date(2026, time.December, 19, 12, 0, 0, 0, time.UTC)
 	lots := []model.PetLot{{Type: "cow", Count: 1, ProductionAt: now.Add(-24 * time.Hour)}}
-	eggs, milk, _ := calculatePetProduction(lots, now)
-	if eggs != 0 || milk != 2 {
-		t.Fatalf("calculatePetProduction() = (%d eggs, %d milk), want (0, 2)", eggs, milk)
+	eggs, milk, wool, _ := calculatePetProduction(lots, now)
+	if eggs != 0 || milk != 2 || wool != 0 {
+		t.Fatalf("calculatePetProduction() = (%d eggs, %d milk, %d wool), want (0, 2, 0)", eggs, milk, wool)
+	}
+}
+
+func TestSheepProducesWoolEveryTwelveHours(t *testing.T) {
+	now := time.Date(2026, time.December, 19, 12, 0, 0, 0, time.UTC)
+	lots := []model.PetLot{{Type: "sheep", Count: 3, ProductionAt: now.Add(-24 * time.Hour)}}
+	eggs, milk, wool, _ := calculatePetProduction(lots, now)
+	if eggs != 0 || milk != 0 || wool != 6 {
+		t.Fatalf("calculatePetProduction() = (%d eggs, %d milk, %d wool), want (0, 0, 6)", eggs, milk, wool)
 	}
 }
 
 func TestAnimalSaleValuesAreBelowPurchasePrices(t *testing.T) {
-	for _, animal := range []string{"chicken", "cow"} {
+	for _, animal := range []string{"chicken", "cow", "sheep"} {
 		purchase := animalPurchasePrice(animal)
 		if live := animalSalePrice(animal, false); live >= purchase {
 			t.Errorf("live sale price for %s = %d, want below purchase price %d", animal, live, purchase)

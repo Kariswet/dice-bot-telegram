@@ -24,13 +24,17 @@ const (
 	LoanBlockDuration  = 48 * time.Hour
 	ChickenPrice       = int64(300)
 	CowPrice           = int64(800)
+	SheepPrice         = int64(600)
 	ChickenLivePrice   = int64(150)
 	CowLivePrice       = int64(400)
 	ChickenMeatRevenue = int64(180)
 	CowMeatRevenue     = int64(600)
+	SheepLivePrice     = int64(300)
+	SheepMeatRevenue   = int64(450)
 	EggSellPrice       = int64(25)
 	MilkSellPrice      = int64(35)
-	MaximumChickenLots = 100
+	WoolSellPrice      = int64(30)
+	MaximumAnimals     = 100
 	PetProductionRate  = 12 * time.Hour
 )
 
@@ -269,35 +273,49 @@ func (s *WalletService) MarkLoanWarningSent(ctx context.Context, reminder LoanRe
 	return result.ModifiedCount == 1, nil
 }
 
-func (s *WalletService) BuyAnimal(ctx context.Context, telegramID int64, animal string) (bool, error) {
+func (s *WalletService) BuyAnimal(ctx context.Context, telegramID int64, animal string, amount int64) (bool, error) {
 	price := animalPurchasePrice(animal)
-	if price == 0 {
+	if price == 0 || amount <= 0 || amount > MaximumAnimals {
 		return false, fmt.Errorf("unsupported animal type")
 	}
 	now := time.Now().UTC()
-	result, err := s.collection.UpdateOne(ctx,
-		bson.M{
-			"telegram_id": telegramID,
-			"balance":     bson.M{"$gte": price},
-			"pet_lots.99": bson.M{"$exists": false},
-		},
-		bson.M{
-			"$inc":  bson.M{"balance": -price, "revision": 1},
-			"$set":  bson.M{"updated_at": now},
-			"$push": bson.M{"pet_lots": model.PetLot{Type: animal, Count: 1, ProductionAt: now}},
-		},
-	)
-	if err != nil {
-		return false, fmt.Errorf("buy animal: %w", err)
+	for attempt := 0; attempt < 5; attempt++ {
+		account, err := s.GetAccount(ctx, telegramID)
+		if err != nil {
+			return false, err
+		}
+		var total int64
+		for _, lot := range account.PetLots {
+			total += lot.Count
+		}
+		cost := price * amount
+		if total+amount > MaximumAnimals || account.Balance < cost {
+			return false, nil
+		}
+		lots := append(append([]model.PetLot(nil), account.PetLots...), model.PetLot{Type: animal, Count: amount, ProductionAt: now})
+		result, err := s.collection.UpdateOne(ctx,
+			bson.M{"telegram_id": telegramID, "balance": bson.M{"$gte": cost}, "$or": bson.A{
+				bson.M{"revision": account.Revision}, bson.M{"revision": bson.M{"$exists": false}},
+			}},
+			bson.M{"$inc": bson.M{"balance": -cost, "revision": 1}, "$set": bson.M{"pet_lots": lots, "updated_at": now}},
+		)
+		if err != nil {
+			return false, fmt.Errorf("buy animal: %w", err)
+		}
+		if result.MatchedCount == 1 {
+			return true, nil
+		}
 	}
-	return result.MatchedCount == 1, nil
+	return false, fmt.Errorf("buy animal: account changed repeatedly, retry")
 }
 
 type PetProduction struct {
 	EggsProduced int64
 	MilkProduced int64
+	WoolProduced int64
 	EggsTotal    int64
 	MilkTotal    int64
+	WoolTotal    int64
 }
 
 func (s *WalletService) CollectPetProduction(ctx context.Context, telegramID int64) (PetProduction, error) {
@@ -307,9 +325,9 @@ func (s *WalletService) CollectPetProduction(ctx context.Context, telegramID int
 			return PetProduction{}, err
 		}
 		now := time.Now().UTC()
-		eggs, milk, updatedLots := calculatePetProduction(account.PetLots, now)
-		if eggs == 0 && milk == 0 {
-			return PetProduction{EggsTotal: account.Eggs, MilkTotal: account.Milk}, nil
+		eggs, milk, wool, updatedLots := calculatePetProduction(account.PetLots, now)
+		if eggs == 0 && milk == 0 && wool == 0 {
+			return PetProduction{EggsTotal: account.Eggs, MilkTotal: account.Milk, WoolTotal: account.Wool}, nil
 		}
 		result, err := s.collection.UpdateOne(ctx,
 			bson.M{
@@ -320,7 +338,7 @@ func (s *WalletService) CollectPetProduction(ctx context.Context, telegramID int
 				},
 			},
 			bson.M{
-				"$inc": bson.M{"eggs": eggs, "milk": milk, "revision": 1},
+				"$inc": bson.M{"eggs": eggs, "milk": milk, "wool": wool, "revision": 1},
 				"$set": bson.M{"pet_lots": updatedLots, "updated_at": now},
 			},
 		)
@@ -328,18 +346,18 @@ func (s *WalletService) CollectPetProduction(ctx context.Context, telegramID int
 			return PetProduction{}, fmt.Errorf("collect pet production: %w", err)
 		}
 		if result.MatchedCount == 1 {
-			return PetProduction{EggsProduced: eggs, MilkProduced: milk, EggsTotal: account.Eggs + eggs, MilkTotal: account.Milk + milk}, nil
+			return PetProduction{EggsProduced: eggs, MilkProduced: milk, WoolProduced: wool, EggsTotal: account.Eggs + eggs, MilkTotal: account.Milk + milk, WoolTotal: account.Wool + wool}, nil
 		}
 	}
 	return PetProduction{}, fmt.Errorf("collect pet production: account changed repeatedly, retry")
 }
 
-func calculatePetProduction(lots []model.PetLot, now time.Time) (int64, int64, []model.PetLot) {
+func calculatePetProduction(lots []model.PetLot, now time.Time) (int64, int64, int64, []model.PetLot) {
 	updated := append([]model.PetLot(nil), lots...)
-	var eggs, milk int64
+	var eggs, milk, wool int64
 	for i := range updated {
 		lot := &updated[i]
-		if lot.Count <= 0 || now.Before(lot.ProductionAt) || (lot.Type != "chicken" && lot.Type != "cow") {
+		if lot.Count <= 0 || now.Before(lot.ProductionAt) || (lot.Type != "chicken" && lot.Type != "cow" && lot.Type != "sheep") {
 			continue
 		}
 		cycles := int64(now.Sub(lot.ProductionAt) / PetProductionRate)
@@ -348,12 +366,14 @@ func calculatePetProduction(lots []model.PetLot, now time.Time) (int64, int64, [
 		}
 		if lot.Type == "chicken" {
 			eggs += cycles * lot.Count
-		} else {
+		} else if lot.Type == "cow" {
 			milk += cycles * lot.Count
+		} else {
+			wool += cycles * lot.Count
 		}
 		lot.ProductionAt = lot.ProductionAt.Add(time.Duration(cycles) * PetProductionRate)
 	}
-	return eggs, milk, updated
+	return eggs, milk, wool, updated
 }
 
 func (s *WalletService) SellResource(ctx context.Context, telegramID int64, product string, amount int64) (bool, error) {
@@ -362,10 +382,12 @@ func (s *WalletService) SellResource(ctx context.Context, telegramID int64, prod
 	}
 	field, price := "", int64(0)
 	switch product {
-	case "telur":
+	case "egg":
 		field, price = "eggs", EggSellPrice
-	case "susu":
+	case "milk":
 		field, price = "milk", MilkSellPrice
+	case "wool":
+		field, price = "wool", WoolSellPrice
 	default:
 		return false, fmt.Errorf("unsupported resource type")
 	}
@@ -384,7 +406,7 @@ func (s *WalletService) SellResource(ctx context.Context, telegramID int64, prod
 
 func (s *WalletService) SellAnimals(ctx context.Context, telegramID int64, animal string, amount int64, meat bool) (bool, int64, error) {
 	unitPrice := animalSalePrice(animal, meat)
-	if unitPrice == 0 || amount <= 0 || amount > MaximumChickenLots {
+	if unitPrice == 0 || amount <= 0 || amount > MaximumAnimals {
 		return false, 0, fmt.Errorf("invalid animal sale")
 	}
 	for attempt := 0; attempt < 5; attempt++ {
@@ -440,6 +462,8 @@ func animalPurchasePrice(animal string) int64 {
 		return ChickenPrice
 	case "cow":
 		return CowPrice
+	case "sheep":
+		return SheepPrice
 	default:
 		return 0
 	}
@@ -452,6 +476,8 @@ func animalSalePrice(animal string, meat bool) int64 {
 			return ChickenMeatRevenue
 		case "cow":
 			return CowMeatRevenue
+		case "sheep":
+			return SheepMeatRevenue
 		}
 		return 0
 	}
@@ -460,6 +486,8 @@ func animalSalePrice(animal string, meat bool) int64 {
 		return ChickenLivePrice
 	case "cow":
 		return CowLivePrice
+	case "sheep":
+		return SheepLivePrice
 	default:
 		return 0
 	}

@@ -18,15 +18,6 @@ const (
 	defaultDiceEmoji  = "🎲"
 )
 
-var supportedDiceEmojis = map[string]struct{}{
-	"🎲": {},
-	"🎯": {},
-	"🏀": {},
-	"⚽": {},
-	"🎳": {},
-	"🎰": {},
-}
-
 type TelegramService struct {
 	token      string
 	apiBaseURL string
@@ -114,17 +105,17 @@ func ParseCommand(text string) (Command, bool) {
 			return Command{}, false
 		}
 		return Command{Name: name}, true
-	case "dice", "roll":
-		return parseDiceCommand(name, fields[1:])
+	case "play":
+		return parsePlayCommand(fields[1:])
 	case "all":
 		cmd, ok := parseAllInCommand(fields[1:])
 		cmd.Name = name
 		return cmd, ok
-	case "pinjam", "bayar":
+	case "borrow", "pay":
 		if len(fields) != 2 {
 			return Command{}, false
 		}
-		if name == "bayar" && strings.EqualFold(fields[1], "all") {
+		if name == "pay" && strings.EqualFold(fields[1], "all") {
 			return Command{Name: name, All: true}, true
 		}
 		amount, err := strconv.ParseInt(fields[1], 10, 64)
@@ -132,7 +123,7 @@ func ParseCommand(text string) (Command, bool) {
 			return Command{}, false
 		}
 		return Command{Name: name, Amount: amount}, true
-	case "hutang", "panen":
+	case "debt", "harvest":
 		if len(fields) != 1 {
 			return Command{}, false
 		}
@@ -141,25 +132,30 @@ func ParseCommand(text string) (Command, bool) {
 		if len(fields) == 1 {
 			return Command{Name: name}, true
 		}
-		if len(fields) == 2 && supportedAnimal(fields[1]) {
-			return Command{Name: name, PetBuy: true, Animal: animalType(fields[1])}, true
-		}
-		if len(fields) == 3 && strings.EqualFold(fields[1], "beli") && supportedAnimal(fields[2]) {
-			return Command{Name: name, PetBuy: true, Animal: animalType(fields[2])}, true
+		if (len(fields) == 2 || len(fields) == 3) && supportedAnimal(fields[1]) {
+			amount := int64(1)
+			if len(fields) == 3 {
+				parsed, err := strconv.ParseInt(fields[2], 10, 64)
+				if err != nil || parsed <= 0 || parsed > MaximumAnimals {
+					return Command{}, false
+				}
+				amount = parsed
+			}
+			return Command{Name: name, PetBuy: true, Animal: animalType(fields[1]), Amount: amount}, true
 		}
 		return Command{}, false
-	case "jual":
-		if len(fields) == 3 && (strings.EqualFold(fields[1], "telur") || strings.EqualFold(fields[1], "susu")) {
+	case "sell":
+		if len(fields) == 3 && supportedProduct(fields[1]) {
 			if strings.EqualFold(fields[2], "all") {
-				return Command{Name: name, Product: strings.ToLower(fields[1]), All: true}, true
+				return Command{Name: name, Product: productType(fields[1]), All: true}, true
 			}
 			amount, err := strconv.ParseInt(fields[2], 10, 64)
 			if err != nil || amount <= 0 || amount > 1_000_000_000 {
 				return Command{}, false
 			}
-			return Command{Name: name, Product: strings.ToLower(fields[1]), Amount: amount}, true
+			return Command{Name: name, Product: productType(fields[1]), Amount: amount}, true
 		}
-		if len(fields) < 3 || len(fields) > 4 || (!strings.EqualFold(fields[1], "ternak") && !strings.EqualFold(fields[1], "daging")) || !supportedAnimal(fields[2]) {
+		if len(fields) < 3 || len(fields) > 4 || (!strings.EqualFold(fields[1], "animal") && !strings.EqualFold(fields[1], "meat")) || !supportedAnimal(fields[2]) {
 			return Command{}, false
 		}
 		amount := int64(1)
@@ -170,7 +166,7 @@ func ParseCommand(text string) (Command, bool) {
 			}
 			amount = parsed
 		}
-		return Command{Name: name, Animal: animalType(fields[2]), Amount: amount, Meat: strings.EqualFold(fields[1], "daging")}, true
+		return Command{Name: name, Animal: animalType(fields[2]), Amount: amount, Meat: strings.EqualFold(fields[1], "meat")}, true
 	default:
 		return Command{}, false
 	}
@@ -179,33 +175,40 @@ func ParseCommand(text string) (Command, bool) {
 const DefaultBet = int64(100)
 
 func supportedAnimal(animal string) bool {
-	return strings.EqualFold(animal, "ayam") || strings.EqualFold(animal, "sapi")
+	return strings.EqualFold(animal, "chicken") || strings.EqualFold(animal, "cow") || strings.EqualFold(animal, "sheep")
 }
 
 func animalType(animal string) string {
-	if strings.EqualFold(animal, "sapi") {
-		return "cow"
-	}
-	return "chicken"
+	return strings.ToLower(animal)
 }
 
-func parseDiceCommand(name string, args []string) (Command, bool) {
-	cmd := Command{Name: name, Emoji: defaultDiceEmoji, Bet: DefaultBet}
-	if len(args) > 0 && strings.EqualFold(args[0], "all") {
-		allIn, ok := parseAllInCommand(args[1:])
-		allIn.Name = name
-		return allIn, ok
+func parsePlayCommand(args []string) (Command, bool) {
+	cmd := Command{Name: "play", Emoji: defaultDiceEmoji, Bet: DefaultBet}
+	if len(args) == 0 {
+		return cmd, true
 	}
 	if len(args) > 2 {
 		return Command{}, false
 	}
-	if len(args) == 0 {
+	if strings.EqualFold(args[0], "all") {
+		cmd.AllIn = true
+		if len(args) == 2 {
+			emoji, ok := gameEmoji(args[1])
+			if !ok {
+				return Command{}, false
+			}
+			cmd.Emoji = emoji
+		}
 		return cmd, true
 	}
-	if _, ok := supportedDiceEmojis[args[0]]; ok {
-		cmd.Emoji = args[0]
+	if emoji, ok := gameEmoji(args[0]); ok {
+		cmd.Emoji = emoji
 		if len(args) == 2 {
-			return Command{}, false
+			bet, err := strconv.ParseInt(args[1], 10, 64)
+			if err != nil || bet <= 0 || bet > 1_000_000_000 {
+				return Command{}, false
+			}
+			cmd.Bet = bet
 		}
 		return cmd, true
 	}
@@ -214,28 +217,52 @@ func parseDiceCommand(name string, args []string) (Command, bool) {
 		return Command{}, false
 	}
 	cmd.Bet = bet
-	if len(args) == 2 {
-		if _, ok := supportedDiceEmojis[args[1]]; !ok {
-			return Command{}, false
-		}
-		cmd.Emoji = args[1]
-	}
-	return cmd, true
+	return cmd, len(args) == 1
 }
 
 func parseAllInCommand(args []string) (Command, bool) {
 	cmd := Command{Name: "all", Emoji: defaultDiceEmoji, AllIn: true}
-	if len(args) > 1 {
-		return Command{}, false
-	}
 	if len(args) == 1 {
-		if _, ok := supportedDiceEmojis[args[0]]; !ok {
+		emoji, ok := gameEmoji(args[0])
+		if !ok {
 			return Command{}, false
 		}
-		cmd.Emoji = args[0]
+		cmd.Emoji = emoji
+	} else if len(args) > 1 {
+		return Command{}, false
 	}
 	return cmd, true
 }
+
+func gameEmoji(game string) (string, bool) {
+	switch strings.ToLower(game) {
+	case "dice":
+		return "🎲", true
+	case "dart":
+		return "🎯", true
+	case "basket", "basketball":
+		return "🏀", true
+	case "penalty", "football":
+		return "⚽", true
+	case "bowling":
+		return "🎳", true
+	case "slot":
+		return "🎰", true
+	default:
+		return "", false
+	}
+}
+
+func supportedProduct(product string) bool {
+	switch strings.ToLower(product) {
+	case "egg", "milk", "wool":
+		return true
+	default:
+		return false
+	}
+}
+
+func productType(product string) string { return strings.ToLower(product) }
 
 func IsWinningRoll(emoji string, value int) bool {
 	minimumWinningValue := map[string]int{"🎲": 5, "🎯": 5, "🎳": 5, "🏀": 4, "⚽": 4, "🎰": 64}

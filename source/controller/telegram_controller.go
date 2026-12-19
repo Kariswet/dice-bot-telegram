@@ -68,22 +68,22 @@ func (c *TelegramController) handleUpdate(ctx context.Context, update service.Up
 		return c.balance(ctx, message)
 	case "daily":
 		return c.daily(ctx, message)
-	case "pinjam":
+	case "borrow":
 		return c.borrow(ctx, message, cmd.Amount)
-	case "hutang":
+	case "debt":
 		return c.debt(ctx, message)
-	case "bayar":
+	case "pay":
 		return c.repay(ctx, message, cmd)
 	case "pet":
 		return c.pet(ctx, message, cmd)
-	case "panen":
+	case "harvest":
 		return c.harvest(ctx, message)
-	case "jual":
+	case "sell":
 		if cmd.Animal != "" {
 			return c.sellAnimal(ctx, message, cmd)
 		}
 		return c.sellResource(ctx, message, cmd)
-	case "dice", "roll", "all":
+	case "play", "all":
 		return c.roll(ctx, message, cmd)
 	default:
 		return nil
@@ -92,7 +92,7 @@ func (c *TelegramController) handleUpdate(ctx context.Context, update service.Up
 
 func (c *TelegramController) borrow(ctx context.Context, message *service.Message, amount int64) error {
 	if amount > service.MaximumLoan {
-		return c.sendUserMessage(ctx, message, fmt.Sprintf("Pinjaman maksimal %d koin.", service.MaximumLoan))
+		return c.sendUserMessage(ctx, message, fmt.Sprintf("Jumlah pinjaman melebihi batas.\nMaksimal: %d koin", service.MaximumLoan))
 	}
 	account, err := c.wallet.GetAccount(ctx, message.From.ID)
 	if err == service.ErrNotRegistered {
@@ -103,25 +103,25 @@ func (c *TelegramController) borrow(ctx context.Context, message *service.Messag
 	}
 	if account.Loan != nil && account.Loan.Remaining > 0 {
 		return c.sendUserMessage(ctx, message,
-			fmt.Sprintf("Kamu masih memiliki hutang %d koin. Cek /hutang dan lunasi dengan /bayar.", account.Loan.Remaining))
+			fmt.Sprintf("Masih ada hutang aktif.\n\nSisa: %d koin\nCek /debt atau bayar dengan /pay.", account.Loan.Remaining))
 	}
 	if time.Now().Before(account.BorrowBlockedUntil) {
 		return c.sendUserMessage(ctx, message,
-			fmt.Sprintf("Kamu belum bisa meminjam lagi. Coba setelah %s.", account.BorrowBlockedUntil.Format("02 Jan 2006 15:04 UTC")))
+			fmt.Sprintf("Pinjaman belum tersedia.\n\nCoba lagi setelah: %s", account.BorrowBlockedUntil.Format("02 Jan 2006 15:04 UTC")))
 	}
 	created, err := c.wallet.Borrow(ctx, message.From.ID, amount, message.Chat.ID, message.MessageThreadID)
 	if err != nil {
 		return err
 	}
 	if !created {
-		return c.sendUserMessage(ctx, message, "Pinjaman belum bisa dibuat. Cek status hutang atau masa blokir dengan /hutang.")
+		return c.sendUserMessage(ctx, message, "Pinjaman belum bisa dibuat. Cek status hutang atau masa blokir dengan /debt.")
 	}
 	account, err = c.wallet.GetAccount(ctx, message.From.ID)
 	if err != nil {
 		return err
 	}
 	return c.sendUserMessage(ctx, message,
-		fmt.Sprintf("Pinjaman %d koin sudah masuk ke saldo. Bayar sebelum %s dengan /bayar <jumlah>.", amount, account.Loan.DueAt.Format("02 Jan 2006 15:04 UTC")))
+		fmt.Sprintf("💳 Pinjaman berhasil\n\nJumlah: %d koin\nJatuh tempo: %s\nBayar dengan /pay <amount>.", amount, account.Loan.DueAt.Format("02 Jan 2006 15:04 UTC")))
 }
 
 func (c *TelegramController) debt(ctx context.Context, message *service.Message) error {
@@ -135,7 +135,7 @@ func (c *TelegramController) debt(ctx context.Context, message *service.Message)
 	if account.Loan == nil || account.Loan.Remaining <= 0 {
 		if time.Now().Before(account.BorrowBlockedUntil) {
 			return c.sendUserMessage(ctx, message,
-				fmt.Sprintf("Tidak ada hutang aktif. Masa blokir pinjaman berakhir %s.", account.BorrowBlockedUntil.Format("02 Jan 2006 15:04 UTC")))
+				fmt.Sprintf("Tidak ada hutang aktif.\n\nPinjaman dapat diajukan kembali setelah: %s", account.BorrowBlockedUntil.Format("02 Jan 2006 15:04 UTC")))
 		}
 		return c.sendUserMessage(ctx, message, "Kamu tidak memiliki hutang aktif.")
 	}
@@ -144,7 +144,7 @@ func (c *TelegramController) debt(ctx context.Context, message *service.Message)
 		status = "Jatuh tempo pada"
 	}
 	return c.sendUserMessage(ctx, message,
-		fmt.Sprintf("Sisa hutang: %d koin. %s %s. Cicil dengan /bayar <jumlah> atau lunasi dengan /bayar all.", account.Loan.Remaining, status, account.Loan.DueAt.Format("02 Jan 2006 15:04 UTC")))
+		fmt.Sprintf("💳 Status hutang\n\nSisa: %d koin\n%s: %s\nCicil: /pay <amount>\nLunasi: /pay all", account.Loan.Remaining, status, account.Loan.DueAt.Format("02 Jan 2006 15:04 UTC")))
 }
 
 func (c *TelegramController) repay(ctx context.Context, message *service.Message, cmd service.Command) error {
@@ -164,18 +164,18 @@ func (c *TelegramController) repay(ctx context.Context, message *service.Message
 	}
 	if amount > account.Loan.Remaining {
 		return c.sendUserMessage(ctx, message,
-			fmt.Sprintf("Jumlah pembayaran melebihi hutang. Sisa hutangmu %d koin.", account.Loan.Remaining))
+			fmt.Sprintf("Pembayaran melebihi sisa hutang.\nSisa: %d koin", account.Loan.Remaining))
 	}
 	if amount > account.Balance {
 		return c.sendUserMessage(ctx, message,
-			fmt.Sprintf("Saldo tidak cukup. Saldo %d koin, pembayaran yang diminta %d koin.", account.Balance, amount))
+			fmt.Sprintf("Saldo tidak cukup.\n\nSaldo: %d koin\nPembayaran: %d koin", account.Balance, amount))
 	}
 	paid, err := c.wallet.Repay(ctx, message.From.ID, amount)
 	if err != nil {
 		return err
 	}
 	if !paid {
-		return c.sendUserMessage(ctx, message, "Pembayaran tidak dapat diproses karena saldo atau hutang berubah. Cek /hutang dan /balance lalu coba lagi.")
+		return c.sendUserMessage(ctx, message, "Pembayaran tidak dapat diproses karena saldo atau hutang berubah. Cek /debt dan /balance lalu coba lagi.")
 	}
 	account, err = c.wallet.GetAccount(ctx, message.From.ID)
 	if err != nil {
@@ -186,7 +186,7 @@ func (c *TelegramController) repay(ctx context.Context, message *service.Message
 		remaining = account.Loan.Remaining
 	}
 	return c.sendUserMessage(ctx, message,
-		fmt.Sprintf("Pembayaran %d koin berhasil. Sisa hutang %d koin; saldo %d koin.", amount, remaining, account.Balance))
+		fmt.Sprintf("✅ Pembayaran berhasil\n\nDibayar: %d koin\nSisa hutang: %d koin\nSaldo: %d koin", amount, remaining, account.Balance))
 }
 
 func (c *TelegramController) pet(ctx context.Context, message *service.Message, cmd service.Command) error {
@@ -198,15 +198,19 @@ func (c *TelegramController) pet(ctx context.Context, message *service.Message, 
 		return err
 	}
 	if cmd.PetBuy {
-		if len(account.PetLots) >= service.MaximumChickenLots {
+		var animalCount int64
+		for _, lot := range account.PetLots {
+			animalCount += lot.Count
+		}
+		if animalCount+cmd.Amount > service.MaximumAnimals {
 			return c.sendUserMessage(ctx, message, "Kandang sudah penuh. Batasnya 100 hewan.")
 		}
-		price := animalPrice(cmd.Animal)
+		price := animalPrice(cmd.Animal) * cmd.Amount
 		if account.Balance < price {
 			return c.sendUserMessage(ctx, message,
-				fmt.Sprintf("Saldo tidak cukup. %s berharga %d koin.", animalLabel(cmd.Animal), price))
+				fmt.Sprintf("Saldo tidak cukup. %d %s berharga %d koin.", cmd.Amount, animalLabel(cmd.Animal), price))
 		}
-		bought, err := c.wallet.BuyAnimal(ctx, message.From.ID, cmd.Animal)
+		bought, err := c.wallet.BuyAnimal(ctx, message.From.ID, cmd.Animal, cmd.Amount)
 		if err != nil {
 			return err
 		}
@@ -214,10 +218,10 @@ func (c *TelegramController) pet(ctx context.Context, message *service.Message, 
 			return c.sendUserMessage(ctx, message, "Pembelian gagal. Saldo mungkin berubah; cek /balance lalu coba lagi.")
 		}
 		return c.sendUserMessage(ctx, message,
-			fmt.Sprintf("%s berhasil dibeli seharga %d koin. Hewan menghasilkan 1 %s setiap 12 jam; cek /pet untuk detail.", animalLabel(cmd.Animal), price, animalProduct(cmd.Animal)))
+			fmt.Sprintf("✅ Pembelian berhasil\n\n%d %s\nTotal: %d koin\nProduksi: 1 %s per hewan setiap 12 jam", cmd.Amount, animalLabel(cmd.Animal), price, animalProduct(cmd.Animal)))
 	}
 
-	var chickenCount, cowCount int64
+	var chickenCount, cowCount, sheepCount int64
 	var nextProduction time.Time
 	for _, lot := range account.PetLots {
 		switch lot.Type {
@@ -225,6 +229,8 @@ func (c *TelegramController) pet(ctx context.Context, message *service.Message, 
 			chickenCount += lot.Count
 		case "cow":
 			cowCount += lot.Count
+		case "sheep":
+			sheepCount += lot.Count
 		default:
 			continue
 		}
@@ -233,16 +239,16 @@ func (c *TelegramController) pet(ctx context.Context, message *service.Message, 
 			nextProduction = nextAt
 		}
 	}
-	if chickenCount+cowCount == 0 {
+	if chickenCount+cowCount+sheepCount == 0 {
 		return c.sendUserMessage(ctx, message,
-			fmt.Sprintf("Kamu belum punya hewan. Beli ayam /pet ayam (%d koin) atau sapi /pet sapi (%d koin).", service.ChickenPrice, service.CowPrice))
+			fmt.Sprintf("🐾 Peternakanmu masih kosong\n\n/pet chicken — %d koin\n/pet cow — %d koin\n/pet sheep — %d koin", service.ChickenPrice, service.CowPrice, service.SheepPrice))
 	}
 	nextText := "siap dipanen sekarang"
 	if time.Now().Before(nextProduction) {
 		nextText = nextProduction.Format("02 Jan 2006 15:04 UTC")
 	}
 	return c.sendUserMessage(ctx, message,
-		fmt.Sprintf("Peternakanmu: %d ayam 🐔, %d sapi 🐄, %d telur 🥚, dan %d susu 🥛. Panen berikutnya: %s. Gunakan /panen untuk mengambil hasil.", chickenCount, cowCount, account.Eggs, account.Milk, nextText))
+		fmt.Sprintf("🐾 Peternakanmu\n\n🐔 Ayam: %d\n🐄 Sapi: %d\n🐑 Domba: %d\n\n🥚 Telur: %d\n🥛 Susu: %d\n🧶 Wol: %d\n\nPanen berikutnya: %s\nGunakan /harvest untuk mengambil hasil.", chickenCount, cowCount, sheepCount, account.Eggs, account.Milk, account.Wool, nextText))
 }
 
 func (c *TelegramController) harvest(ctx context.Context, message *service.Message) error {
@@ -253,18 +259,18 @@ func (c *TelegramController) harvest(ctx context.Context, message *service.Messa
 	if err != nil {
 		return err
 	}
-	if production.EggsProduced+production.MilkProduced == 0 {
+	if production.EggsProduced+production.MilkProduced+production.WoolProduced == 0 {
 		account, err := c.wallet.GetAccount(ctx, message.From.ID)
 		if err != nil {
 			return err
 		}
 		if len(account.PetLots) == 0 {
-			return c.sendUserMessage(ctx, message, "Kamu belum punya ayam. Beli dengan /pet ayam terlebih dahulu.")
+			return c.sendUserMessage(ctx, message, "Kamu belum punya hewan ternak. Lihat pilihan dengan /pet.")
 		}
-		return c.sendUserMessage(ctx, message, fmt.Sprintf("Belum ada hasil siap panen. Inventaris: %d telur 🥚 dan %d susu 🥛.", production.EggsTotal, production.MilkTotal))
+		return c.sendUserMessage(ctx, message, fmt.Sprintf("Belum ada hasil siap panen.\n\n🥚 Telur: %d\n🥛 Susu: %d\n🧶 Wol: %d", production.EggsTotal, production.MilkTotal, production.WoolTotal))
 	}
 	return c.sendUserMessage(ctx, message,
-		fmt.Sprintf("Panen berhasil: +%d telur 🥚 dan +%d susu 🥛. Total: %d telur dan %d susu.", production.EggsProduced, production.MilkProduced, production.EggsTotal, production.MilkTotal))
+		fmt.Sprintf("🌾 Panen berhasil\n\n🥚 Telur: +%d (total %d)\n🥛 Susu: +%d (total %d)\n🧶 Wol: +%d (total %d)", production.EggsProduced, production.EggsTotal, production.MilkProduced, production.MilkTotal, production.WoolProduced, production.WoolTotal))
 }
 
 func (c *TelegramController) sellResource(ctx context.Context, message *service.Message, cmd service.Command) error {
@@ -277,14 +283,16 @@ func (c *TelegramController) sellResource(ctx context.Context, message *service.
 	}
 	amount := cmd.Amount
 	if cmd.All {
-		if cmd.Product == "telur" {
+		if cmd.Product == "egg" {
 			amount = account.Eggs
-		} else {
+		} else if cmd.Product == "milk" {
 			amount = account.Milk
+		} else {
+			amount = account.Wool
 		}
 	}
 	if amount <= 0 {
-		return c.sendUserMessage(ctx, message, "Kamu belum punya resource itu untuk dijual. Gunakan /panen terlebih dahulu.")
+		return c.sendUserMessage(ctx, message, "Stok hasil ternak kosong. Gunakan /harvest terlebih dahulu.")
 	}
 	sold, err := c.wallet.SellResource(ctx, message.From.ID, cmd.Product, amount)
 	if err != nil {
@@ -292,8 +300,10 @@ func (c *TelegramController) sellResource(ctx context.Context, message *service.
 	}
 	if !sold {
 		available := account.Eggs
-		if cmd.Product == "susu" {
+		if cmd.Product == "milk" {
 			available = account.Milk
+		} else if cmd.Product == "wool" {
+			available = account.Wool
 		}
 		return c.sendUserMessage(ctx, message,
 			fmt.Sprintf("Stok %s tidak cukup. Inventaris saat ini %d.", cmd.Product, available))
@@ -302,12 +312,16 @@ func (c *TelegramController) sellResource(ctx context.Context, message *service.
 	if err != nil {
 		return err
 	}
-	price := service.EggSellPrice
-	if cmd.Product == "susu" {
+	price, label := service.EggSellPrice, "telur 🥚"
+	if cmd.Product == "milk" {
 		price = service.MilkSellPrice
+		label = "susu 🥛"
+	} else if cmd.Product == "wool" {
+		price = service.WoolSellPrice
+		label = "wol 🧶"
 	}
 	return c.sendUserMessage(ctx, message,
-		fmt.Sprintf("Berhasil menjual %d %s seharga %d koin. Saldo sekarang %d koin.", amount, cmd.Product, amount*price, account.Balance))
+		fmt.Sprintf("💰 Penjualan berhasil\n\n%d %s\nPendapatan: %d koin\nSaldo: %d koin", amount, label, amount*price, account.Balance))
 }
 
 func (c *TelegramController) sellAnimal(ctx context.Context, message *service.Message, cmd service.Command) error {
@@ -329,17 +343,20 @@ func (c *TelegramController) sellAnimal(ctx context.Context, message *service.Me
 	if err != nil {
 		return err
 	}
-	messageText := fmt.Sprintf("Berhasil menjual %d %s hidup seharga %d koin; harga jual memang di bawah harga beli.", cmd.Amount, animalLabel(cmd.Animal), revenue)
+	messageText := fmt.Sprintf("💰 Penjualan ternak berhasil\n\n%d %s (hidup)\nPendapatan: %d koin\nHarga jual di bawah harga beli.", cmd.Amount, animalLabel(cmd.Animal), revenue)
 	if cmd.Meat {
-		messageText = fmt.Sprintf("Daging dari %d %s terjual seharga %d koin. Hewan yang dipotong sudah dihapus dari peternakan.", cmd.Amount, animalLabel(cmd.Animal), revenue)
+		messageText = fmt.Sprintf("🥩 Penjualan daging berhasil\n\n%d %s dipotong\nPendapatan: %d koin\nHewan sudah dihapus dari peternakan.", cmd.Amount, animalLabel(cmd.Animal), revenue)
 	}
 	return c.sendUserMessage(ctx, message,
-		fmt.Sprintf("%s Saldo sekarang %d koin.", messageText, account.Balance))
+		fmt.Sprintf("%s\nSaldo: %d koin", messageText, account.Balance))
 }
 
 func animalPrice(animal string) int64 {
 	if animal == "cow" {
 		return service.CowPrice
+	}
+	if animal == "sheep" {
+		return service.SheepPrice
 	}
 	return service.ChickenPrice
 }
@@ -348,12 +365,18 @@ func animalLabel(animal string) string {
 	if animal == "cow" {
 		return "Sapi 🐄"
 	}
+	if animal == "sheep" {
+		return "Domba 🐑"
+	}
 	return "Ayam 🐔"
 }
 
 func animalProduct(animal string) string {
 	if animal == "cow" {
 		return "susu 🥛"
+	}
+	if animal == "sheep" {
+		return "wol 🧶"
 	}
 	return "telur 🥚"
 }
@@ -382,7 +405,7 @@ func (c *TelegramController) sendOverdueLoanWarnings(ctx context.Context) {
 		return
 	}
 	for _, reminder := range reminders {
-		warning := fmt.Sprintf("⚠️ Pinjamanmu jatuh tempo. Sisa hutang %d koin. Tidak ada denda, tetapi kamu tidak dapat meminjam lagi selama 48 jam setelah peringatan ini. Gunakan /bayar <jumlah> untuk mencicil.", reminder.Remaining)
+		warning := fmt.Sprintf("⚠️ Pinjamanmu jatuh tempo.\n\nSisa hutang: %d koin\nTidak ada denda. Pinjaman baru diblokir selama 48 jam setelah peringatan ini.\nBayar dengan /pay <amount>.", reminder.Remaining)
 		err := c.telegram.SendMentionMessage(ctx, reminder.TelegramID, 0, reminder.TelegramID, reminder.FirstName, warning)
 		if err != nil && reminder.ChatID != 0 {
 			err = c.telegram.SendMentionMessage(ctx, reminder.ChatID, reminder.ThreadID, reminder.TelegramID, reminder.FirstName,
@@ -410,7 +433,7 @@ func (c *TelegramController) register(ctx context.Context, message *service.Mess
 		return c.sendUserMessage(ctx, message, "Kamu sudah terdaftar. Gunakan /balance untuk melihat saldo.")
 	}
 	return c.sendUserMessage(ctx, message,
-		fmt.Sprintf("Pendaftaran berhasil, %s! Saldo awalmu %d koin. Gunakan /dice untuk bermain.", message.From.FirstName, service.StartingBalance))
+		fmt.Sprintf("✅ Pendaftaran berhasil, %s!\n\nSaldo awal: %d koin\nMulai bermain dengan /play dart 100.", message.From.FirstName, service.StartingBalance))
 }
 
 func (c *TelegramController) balance(ctx context.Context, message *service.Message) error {
@@ -422,7 +445,7 @@ func (c *TelegramController) balance(ctx context.Context, message *service.Messa
 		return err
 	}
 	return c.sendUserMessage(ctx, message,
-		fmt.Sprintf("Saldo %s: %d koin\nMenang: %d | Kalah: %d", message.From.FirstName, account.Balance, account.Wins, account.Losses))
+		fmt.Sprintf("👛 Saldo %s\n\nKoin: %d\nMenang: %d\nKalah: %d", message.From.FirstName, account.Balance, account.Wins, account.Losses))
 }
 
 func (c *TelegramController) daily(ctx context.Context, message *service.Message) error {
@@ -441,7 +464,7 @@ func (c *TelegramController) daily(ctx context.Context, message *service.Message
 		return err
 	}
 	return c.sendUserMessage(ctx, message,
-		fmt.Sprintf("Bonus harian: +%d koin. Saldo sekarang %d koin.", service.DailyReward, account.Balance))
+		fmt.Sprintf("🎁 Bonus harian diklaim\n\n+%d koin\nSaldo: %d koin", service.DailyReward, account.Balance))
 }
 
 func (c *TelegramController) roll(ctx context.Context, message *service.Message, cmd service.Command) error {
@@ -482,10 +505,10 @@ func (c *TelegramController) roll(ctx context.Context, message *service.Message,
 	}
 	if won {
 		return c.sendUserMessage(ctx, message,
-			fmt.Sprintf("🎉 Kamu mendapatkan hadiah sebesar %d koin! Taruhan %d dikembalikan. Saldo sekarang %d koin.", cmd.Bet*2, cmd.Bet, account.Balance))
+			fmt.Sprintf("🎉 Kamu menang!\n\nHadiah: %d koin\nTaruhan kembali: %d koin\nSaldo: %d koin", cmd.Bet*2, cmd.Bet, account.Balance))
 	}
 	return c.sendUserMessage(ctx, message,
-		fmt.Sprintf("😿 Kamu kurang beruntung. Taruhan %d koin hilang. Saldo sekarang %d koin.", cmd.Bet, account.Balance))
+		fmt.Sprintf("😿 Kamu kurang beruntung.\n\nTaruhan hilang: %d koin\nSaldo: %d koin", cmd.Bet, account.Balance))
 }
 
 func (c *TelegramController) sendNotRegistered(ctx context.Context, message *service.Message) error {
@@ -497,7 +520,7 @@ func (c *TelegramController) sendUserMessage(ctx context.Context, message *servi
 		message.From.ID, message.From.FirstName, text)
 }
 
-const helpText = "🎲 Bot Dadu Grup\n/register — daftar dan dapat 1.000 koin awal\n/balance — lihat saldo dan statistik\n/daily — klaim 500 koin setiap 24 jam\n/dice [taruhan] [emoji] — main (taruhan default 100)\n/all [emoji] — pertaruhkan seluruh saldo\nNilai menang: 🎲🎯🎳 5-6; 🏀⚽ 4-5; 🎰 jackpot 64. Hadiah total 2x taruhan.\n/pinjam <jumlah> — pinjam maksimal 500 koin, jatuh tempo 24 jam\n/hutang — cek sisa hutang dan tenggat\n/bayar <jumlah|all> — cicil atau lunasi hutang\n/pet — lihat ternak; /pet ayam (300 koin), /pet sapi (800 koin) untuk membeli\n/panen — ambil telur dan susu tiap 12 jam\n/jual telur|susu <jumlah|all> — jual resource\n/jual ternak ayam|sapi [jumlah] — jual hidup di bawah harga beli\n/jual daging ayam|sapi [jumlah] — potong dan jual daging; ternak dihapus. Peringatan pinjaman dikirim saat jatuh tempo; blokir pinjaman baru 48 jam tanpa denda."
+const helpText = "🎲 Bot Dadu Grup\n\nACCOUNT\n/register — buat akun, saldo awal 1.000 koin\n/balance — saldo dan statistik\n/daily — klaim 500 koin setiap 24 jam\n\nGAMES\n/play [game] [bet] — contoh: /play dart 100\n/all [game] — pertaruhkan seluruh saldo\nGame: dice, dart, penalty, basket, bowling, slot\nTaruhan default: 100 koin | Hadiah: 2x taruhan\n\nLOANS\n/borrow <amount> — pinjam maksimal 500 koin, jatuh tempo 24 jam\n/debt — cek hutang dan tenggat\n/pay <amount|all> — cicil atau lunasi\n\nFARM\n/pet — lihat ternak dan hasil\n/pet <chicken|cow|sheep> [amount] — beli 1 atau beberapa (maksimal 100 ternak)\n/harvest — ambil telur, susu, dan wol yang diproduksi tiap 12 jam\n/sell <egg|milk|wool> <amount|all> — jual hasil ternak\n/sell animal <animal> [amount] — jual ternak hidup di bawah harga beli\n/sell meat <animal> [amount] — potong dan jual daging; ternak akan hilang\n\nPinjaman yang lewat tenggat mendapat peringatan dan blokir pinjaman baru selama 48 jam tanpa denda."
 
 func wait(ctx context.Context, duration time.Duration) bool {
 	timer := time.NewTimer(duration)
