@@ -1,0 +1,466 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"dice-bot-telegram/config"
+	"dice-bot-telegram/model"
+
+	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
+)
+
+const (
+	AccountCollection  = "telegram_dice_users"
+	StartingBalance    = int64(1000)
+	DailyReward        = int64(500)
+	DailyCooldown      = 24 * time.Hour
+	MaximumLoan        = int64(500)
+	LoanTerm           = 24 * time.Hour
+	LoanBlockDuration  = 48 * time.Hour
+	ChickenPrice       = int64(300)
+	CowPrice           = int64(800)
+	ChickenLivePrice   = int64(150)
+	CowLivePrice       = int64(400)
+	ChickenMeatRevenue = int64(180)
+	CowMeatRevenue     = int64(600)
+	EggSellPrice       = int64(25)
+	MilkSellPrice      = int64(35)
+	MaximumChickenLots = 100
+	PetProductionRate  = 12 * time.Hour
+)
+
+var ErrNotRegistered = errors.New("user is not registered")
+
+type WalletService struct {
+	collection *mongo.Collection
+}
+
+func NewWalletService(mongoManager *config.MongoManager) *WalletService {
+	return &WalletService{collection: mongoManager.GetCollection(AccountCollection)}
+}
+
+func (s *WalletService) EnsureIndexes(ctx context.Context) error {
+	_, err := s.collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys:    bson.D{{Key: "telegram_id", Value: 1}},
+		Options: options.Index().SetUnique(true),
+	})
+	if err != nil {
+		return fmt.Errorf("create user index: %w", err)
+	}
+	_, err = s.collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{Key: "loan.due_at", Value: 1}, {Key: "loan.warning_sent_at", Value: 1}},
+	})
+	if err != nil {
+		return fmt.Errorf("create overdue loan index: %w", err)
+	}
+	return nil
+}
+
+func (s *WalletService) Register(ctx context.Context, telegramID int64, username, firstName string) (bool, error) {
+	now := time.Now().UTC()
+	account := model.UserAccount{
+		TelegramID:   telegramID,
+		Username:     username,
+		FirstName:    firstName,
+		Balance:      StartingBalance,
+		Revision:     1,
+		RegisteredAt: now,
+		UpdatedAt:    now,
+	}
+	_, err := s.collection.InsertOne(ctx, account)
+	if mongo.IsDuplicateKeyError(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("register user: %w", err)
+	}
+	return true, nil
+}
+
+func (s *WalletService) GetAccount(ctx context.Context, telegramID int64) (model.UserAccount, error) {
+	var account model.UserAccount
+	err := s.collection.FindOne(ctx, bson.M{"telegram_id": telegramID}).Decode(&account)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return model.UserAccount{}, ErrNotRegistered
+	}
+	if err != nil {
+		return model.UserAccount{}, fmt.Errorf("get user account: %w", err)
+	}
+	return account, nil
+}
+
+func (s *WalletService) SettleRoll(ctx context.Context, telegramID, bet int64, won bool) (bool, error) {
+	netChange := -bet
+	stat := "losses"
+	if won {
+		netChange = bet
+		stat = "wins"
+	}
+	result, err := s.collection.UpdateOne(ctx,
+		bson.M{"telegram_id": telegramID, "balance": bson.M{"$gte": bet}},
+		bson.M{"$inc": bson.M{"balance": netChange, stat: 1, "revision": 1}, "$set": bson.M{"updated_at": time.Now().UTC()}},
+	)
+	if err != nil {
+		return false, fmt.Errorf("settle dice roll: %w", err)
+	}
+	return result.MatchedCount == 1, nil
+}
+
+func (s *WalletService) ClaimDaily(ctx context.Context, telegramID int64) (bool, error) {
+	now := time.Now().UTC()
+	eligibleSince := now.Add(-DailyCooldown)
+	result := s.collection.FindOneAndUpdate(ctx,
+		bson.M{
+			"telegram_id": telegramID,
+			"$or": bson.A{
+				bson.M{"daily_claimed_at": bson.M{"$lte": eligibleSince}},
+				bson.M{"daily_claimed_at": bson.M{"$exists": false}},
+			},
+		},
+		bson.M{
+			"$inc": bson.M{"balance": DailyReward, "revision": 1},
+			"$set": bson.M{"daily_claimed_at": now, "updated_at": now},
+		},
+		options.FindOneAndUpdate().SetReturnDocument(options.After),
+	)
+	if errors.Is(result.Err(), mongo.ErrNoDocuments) {
+		_, err := s.GetAccount(ctx, telegramID)
+		if err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	if result.Err() != nil {
+		return false, fmt.Errorf("claim daily reward: %w", result.Err())
+	}
+	return true, nil
+}
+
+func (s *WalletService) Borrow(ctx context.Context, telegramID, amount, chatID, threadID int64) (bool, error) {
+	if amount <= 0 || amount > MaximumLoan {
+		return false, fmt.Errorf("loan amount must be between 1 and %d", MaximumLoan)
+	}
+	now := time.Now().UTC()
+	loan := model.Loan{
+		Amount:     amount,
+		Remaining:  amount,
+		BorrowedAt: now,
+		DueAt:      now.Add(LoanTerm),
+		ChatID:     chatID,
+		ThreadID:   threadID,
+	}
+	result, err := s.collection.UpdateOne(ctx,
+		bson.M{
+			"telegram_id": telegramID,
+			"$and": bson.A{
+				bson.M{"$or": bson.A{
+					bson.M{"loan": nil},
+					bson.M{"loan.remaining": bson.M{"$lte": 0}},
+				}},
+				bson.M{"$or": bson.A{
+					bson.M{"borrow_blocked_until": bson.M{"$lte": now}},
+					bson.M{"borrow_blocked_until": bson.M{"$exists": false}},
+				}},
+			},
+		},
+		bson.M{
+			"$inc": bson.M{"balance": amount, "revision": 1},
+			"$set": bson.M{"loan": loan, "updated_at": now},
+		},
+	)
+	if err != nil {
+		return false, fmt.Errorf("create loan: %w", err)
+	}
+	return result.MatchedCount == 1, nil
+}
+
+func (s *WalletService) Repay(ctx context.Context, telegramID, amount int64) (bool, error) {
+	if amount <= 0 {
+		return false, fmt.Errorf("repayment must be positive")
+	}
+	account, err := s.GetAccount(ctx, telegramID)
+	if err != nil {
+		return false, err
+	}
+	if account.Loan == nil || amount > account.Loan.Remaining {
+		return false, nil
+	}
+	filter := bson.M{
+		"telegram_id":    telegramID,
+		"balance":        bson.M{"$gte": amount},
+		"loan.remaining": account.Loan.Remaining,
+	}
+	update := bson.M{
+		"$inc": bson.M{"balance": -amount, "loan.remaining": -amount, "revision": 1},
+		"$set": bson.M{"updated_at": time.Now().UTC()},
+	}
+	if amount == account.Loan.Remaining {
+		delete(update, "$inc")
+		update["$inc"] = bson.M{"balance": -amount, "revision": 1}
+		update["$unset"] = bson.M{"loan": ""}
+	}
+	result, err := s.collection.UpdateOne(ctx, filter, update)
+	if err != nil {
+		return false, fmt.Errorf("repay loan: %w", err)
+	}
+	return result.MatchedCount == 1, nil
+}
+
+type LoanReminder struct {
+	TelegramID int64
+	FirstName  string
+	ChatID     int64
+	ThreadID   int64
+	Remaining  int64
+}
+
+func (s *WalletService) FindOverdueLoans(ctx context.Context, now time.Time) ([]LoanReminder, error) {
+	cursor, err := s.collection.Find(ctx, bson.M{
+		"loan.remaining":       bson.M{"$gt": 0},
+		"loan.due_at":          bson.M{"$lte": now},
+		"loan.warning_sent_at": bson.M{"$exists": false},
+	}, options.Find().SetLimit(200))
+	if err != nil {
+		return nil, fmt.Errorf("find overdue loans: %w", err)
+	}
+	defer cursor.Close(ctx)
+
+	var due []model.UserAccount
+	if err := cursor.All(ctx, &due); err != nil {
+		return nil, fmt.Errorf("decode overdue loans: %w", err)
+	}
+	reminders := make([]LoanReminder, 0, len(due))
+	for _, account := range due {
+		if account.Loan == nil {
+			continue
+		}
+		reminders = append(reminders, LoanReminder{
+			TelegramID: account.TelegramID,
+			FirstName:  account.FirstName,
+			ChatID:     account.Loan.ChatID,
+			ThreadID:   account.Loan.ThreadID,
+			Remaining:  account.Loan.Remaining,
+		})
+	}
+	return reminders, nil
+}
+
+func (s *WalletService) MarkLoanWarningSent(ctx context.Context, reminder LoanReminder, now time.Time) (bool, error) {
+	result, err := s.collection.UpdateOne(ctx,
+		bson.M{
+			"telegram_id":          reminder.TelegramID,
+			"loan.remaining":       reminder.Remaining,
+			"loan.due_at":          bson.M{"$lte": now},
+			"loan.warning_sent_at": bson.M{"$exists": false},
+		},
+		bson.M{
+			"$set": bson.M{"loan.warning_sent_at": now, "borrow_blocked_until": now.Add(LoanBlockDuration), "updated_at": now},
+			"$inc": bson.M{"revision": 1},
+		},
+	)
+	if err != nil {
+		return false, fmt.Errorf("mark overdue loan warning: %w", err)
+	}
+	return result.ModifiedCount == 1, nil
+}
+
+func (s *WalletService) BuyAnimal(ctx context.Context, telegramID int64, animal string) (bool, error) {
+	price := animalPurchasePrice(animal)
+	if price == 0 {
+		return false, fmt.Errorf("unsupported animal type")
+	}
+	now := time.Now().UTC()
+	result, err := s.collection.UpdateOne(ctx,
+		bson.M{
+			"telegram_id": telegramID,
+			"balance":     bson.M{"$gte": price},
+			"pet_lots.99": bson.M{"$exists": false},
+		},
+		bson.M{
+			"$inc":  bson.M{"balance": -price, "revision": 1},
+			"$set":  bson.M{"updated_at": now},
+			"$push": bson.M{"pet_lots": model.PetLot{Type: animal, Count: 1, ProductionAt: now}},
+		},
+	)
+	if err != nil {
+		return false, fmt.Errorf("buy animal: %w", err)
+	}
+	return result.MatchedCount == 1, nil
+}
+
+type PetProduction struct {
+	EggsProduced int64
+	MilkProduced int64
+	EggsTotal    int64
+	MilkTotal    int64
+}
+
+func (s *WalletService) CollectPetProduction(ctx context.Context, telegramID int64) (PetProduction, error) {
+	for attempt := 0; attempt < 5; attempt++ {
+		account, err := s.GetAccount(ctx, telegramID)
+		if err != nil {
+			return PetProduction{}, err
+		}
+		now := time.Now().UTC()
+		eggs, milk, updatedLots := calculatePetProduction(account.PetLots, now)
+		if eggs == 0 && milk == 0 {
+			return PetProduction{EggsTotal: account.Eggs, MilkTotal: account.Milk}, nil
+		}
+		result, err := s.collection.UpdateOne(ctx,
+			bson.M{
+				"telegram_id": telegramID,
+				"$or": bson.A{
+					bson.M{"revision": account.Revision},
+					bson.M{"revision": bson.M{"$exists": false}},
+				},
+			},
+			bson.M{
+				"$inc": bson.M{"eggs": eggs, "milk": milk, "revision": 1},
+				"$set": bson.M{"pet_lots": updatedLots, "updated_at": now},
+			},
+		)
+		if err != nil {
+			return PetProduction{}, fmt.Errorf("collect pet production: %w", err)
+		}
+		if result.MatchedCount == 1 {
+			return PetProduction{EggsProduced: eggs, MilkProduced: milk, EggsTotal: account.Eggs + eggs, MilkTotal: account.Milk + milk}, nil
+		}
+	}
+	return PetProduction{}, fmt.Errorf("collect pet production: account changed repeatedly, retry")
+}
+
+func calculatePetProduction(lots []model.PetLot, now time.Time) (int64, int64, []model.PetLot) {
+	updated := append([]model.PetLot(nil), lots...)
+	var eggs, milk int64
+	for i := range updated {
+		lot := &updated[i]
+		if lot.Count <= 0 || now.Before(lot.ProductionAt) || (lot.Type != "chicken" && lot.Type != "cow") {
+			continue
+		}
+		cycles := int64(now.Sub(lot.ProductionAt) / PetProductionRate)
+		if cycles == 0 {
+			continue
+		}
+		if lot.Type == "chicken" {
+			eggs += cycles * lot.Count
+		} else {
+			milk += cycles * lot.Count
+		}
+		lot.ProductionAt = lot.ProductionAt.Add(time.Duration(cycles) * PetProductionRate)
+	}
+	return eggs, milk, updated
+}
+
+func (s *WalletService) SellResource(ctx context.Context, telegramID int64, product string, amount int64) (bool, error) {
+	if amount <= 0 || amount > 1_000_000_000 {
+		return false, fmt.Errorf("resource amount must be between 1 and 1000000000")
+	}
+	field, price := "", int64(0)
+	switch product {
+	case "telur":
+		field, price = "eggs", EggSellPrice
+	case "susu":
+		field, price = "milk", MilkSellPrice
+	default:
+		return false, fmt.Errorf("unsupported resource type")
+	}
+	result, err := s.collection.UpdateOne(ctx,
+		bson.M{"telegram_id": telegramID, field: bson.M{"$gte": amount}},
+		bson.M{
+			"$inc": bson.M{field: -amount, "balance": amount * price, "revision": 1},
+			"$set": bson.M{"updated_at": time.Now().UTC()},
+		},
+	)
+	if err != nil {
+		return false, fmt.Errorf("sell resource: %w", err)
+	}
+	return result.MatchedCount == 1, nil
+}
+
+func (s *WalletService) SellAnimals(ctx context.Context, telegramID int64, animal string, amount int64, meat bool) (bool, int64, error) {
+	unitPrice := animalSalePrice(animal, meat)
+	if unitPrice == 0 || amount <= 0 || amount > MaximumChickenLots {
+		return false, 0, fmt.Errorf("invalid animal sale")
+	}
+	for attempt := 0; attempt < 5; attempt++ {
+		account, err := s.GetAccount(ctx, telegramID)
+		if err != nil {
+			return false, 0, err
+		}
+		remaining := make([]model.PetLot, 0, len(account.PetLots))
+		leftToSell := amount
+		for _, lot := range account.PetLots {
+			if lot.Type == animal && leftToSell > 0 {
+				sold := lot.Count
+				if sold > leftToSell {
+					sold = leftToSell
+				}
+				lot.Count -= sold
+				leftToSell -= sold
+			}
+			if lot.Count > 0 {
+				remaining = append(remaining, lot)
+			}
+		}
+		if leftToSell > 0 {
+			return false, 0, nil
+		}
+		revenue := amount * unitPrice
+		result, err := s.collection.UpdateOne(ctx,
+			bson.M{
+				"telegram_id": telegramID,
+				"$or": bson.A{
+					bson.M{"revision": account.Revision},
+					bson.M{"revision": bson.M{"$exists": false}},
+				},
+			},
+			bson.M{
+				"$inc": bson.M{"balance": revenue, "revision": 1},
+				"$set": bson.M{"pet_lots": remaining, "updated_at": time.Now().UTC()},
+			},
+		)
+		if err != nil {
+			return false, 0, fmt.Errorf("sell animals: %w", err)
+		}
+		if result.MatchedCount == 1 {
+			return true, revenue, nil
+		}
+	}
+	return false, 0, fmt.Errorf("sell animals: account changed repeatedly, retry")
+}
+
+func animalPurchasePrice(animal string) int64 {
+	switch animal {
+	case "chicken":
+		return ChickenPrice
+	case "cow":
+		return CowPrice
+	default:
+		return 0
+	}
+}
+
+func animalSalePrice(animal string, meat bool) int64 {
+	if meat {
+		switch animal {
+		case "chicken":
+			return ChickenMeatRevenue
+		case "cow":
+			return CowMeatRevenue
+		}
+		return 0
+	}
+	switch animal {
+	case "chicken":
+		return ChickenLivePrice
+	case "cow":
+		return CowLivePrice
+	default:
+		return 0
+	}
+}
