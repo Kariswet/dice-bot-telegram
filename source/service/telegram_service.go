@@ -278,6 +278,11 @@ func supportedProduct(product string) bool {
 func productType(product string) string { return strings.ToLower(product) }
 
 func IsWinningRoll(emoji string, value int) bool {
+	if emoji == "🎰" {
+		// Telegram's slot result encodes each reel in two bits. These values
+		// correspond to the same symbol on all three reels.
+		return value == 1 || value == 22 || value == 43 || value == 64
+	}
 	minimumWinningValue := map[string]int{"🎲": 5, "🎯": 5, "🎳": 5, "🏀": 4, "⚽": 4, "🎰": 64}
 	return value >= minimumWinningValue[emoji] && minimumWinningValue[emoji] > 0
 }

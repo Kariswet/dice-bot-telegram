@@ -23,6 +23,8 @@ type UserAccount struct {
 	Revision           int64              `bson:"revision" json:"revision"`
 	DailyClaimedAt     time.Time          `bson:"daily_claimed_at,omitempty" json:"daily_claimed_at,omitempty"`
 	GiftClaimed        bool               `bson:"gift_claimed,omitempty" json:"gift_claimed,omitempty"`
+	RaidDay            string             `bson:"raid_day,omitempty" json:"raid_day,omitempty"`
+	RaidsToday         int                `bson:"raids_today,omitempty" json:"raids_today,omitempty"`
 	RegisteredAt       time.Time          `bson:"registered_at" json:"registered_at"`
 	UpdatedAt          time.Time          `bson:"updated_at" json:"updated_at"`
 }

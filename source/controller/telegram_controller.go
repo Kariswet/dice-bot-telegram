@@ -490,17 +490,24 @@ func (c *TelegramController) raid(ctx context.Context, message *service.Message,
 	fees := map[string]int64{"easy": 100, "normal": 300, "hard": 750}
 	fee, ok := fees[tier]
 	if !ok {
-		return c.sendUserMessage(ctx, message, "Tingkatan raid tidak dikenal. Pilih easy, normal, atau hard.")
+		return c.sendDelayedUserMessage(ctx, message, "Tingkatan raid tidak dikenal. Pilih easy, normal, atau hard.")
 	}
 	account, err := c.wallet.GetAccount(ctx, message.From.ID)
 	if err == service.ErrNotRegistered {
-		return c.sendNotRegistered(ctx, message)
+		return c.sendDelayedUserMessage(ctx, message, "Kamu belum terdaftar. Daftarkan akunmu dulu dengan /register.")
 	}
 	if err != nil {
 		return err
 	}
+	raidsToday := account.RaidsToday
+	if account.RaidDay != service.RaidDayKey(time.Now()) {
+		raidsToday = 0
+	}
+	if raidsToday >= service.MaximumDailyRaids {
+		return c.sendDelayedUserMessage(ctx, message, fmt.Sprintf("Batas raid harian tercapai (%d/%d). Coba lagi setelah tengah malam waktu Jakarta.", raidsToday, service.MaximumDailyRaids))
+	}
 	if account.Balance < fee {
-		return c.sendUserMessage(ctx, message, fmt.Sprintf("Saldo tidak cukup untuk raid %s. Biaya masuk %d koin; saldomu %d.", tier, fee, account.Balance))
+		return c.sendDelayedUserMessage(ctx, message, fmt.Sprintf("Saldo tidak cukup untuk raid %s. Biaya masuk %d koin; saldomu %d.", tier, fee, account.Balance))
 	}
 
 	outcome := rollRaidOutcome(tier)
@@ -509,7 +516,11 @@ func (c *TelegramController) raid(ctx context.Context, message *service.Message,
 		return err
 	}
 	if !settled {
-		return c.sendUserMessage(ctx, message, "Saldo berubah saat raid diproses. Tidak ada biaya yang dipotong; coba lagi.")
+		account, accountErr := c.wallet.GetAccount(ctx, message.From.ID)
+		if accountErr == nil && account.RaidDay == service.RaidDayKey(time.Now()) && account.RaidsToday >= service.MaximumDailyRaids {
+			return c.sendDelayedUserMessage(ctx, message, fmt.Sprintf("Batas raid harian tercapai (%d/%d). Coba lagi setelah tengah malam waktu Jakarta.", service.MaximumDailyRaids, service.MaximumDailyRaids))
+		}
+		return c.sendDelayedUserMessage(ctx, message, "Saldo berubah saat raid diproses. Tidak ada biaya yang dipotong; coba lagi.")
 	}
 
 	lines := []string{fmt.Sprintf("⚔️ Raid %s selesai", tier), "", fmt.Sprintf("Biaya masuk: -%d koin", result.EntryFee)}
@@ -529,7 +540,7 @@ func (c *TelegramController) raid(ctx context.Context, message *service.Message,
 		lines = append(lines, "Kamu pulang tanpa harta.")
 	}
 	lines = append(lines, "", fmt.Sprintf("Saldo sekarang: %d koin", result.Balance))
-	return c.sendUserMessage(ctx, message, joinLines(lines))
+	return c.sendDelayedUserMessage(ctx, message, joinLines(lines))
 }
 
 func rollRaidOutcome(tier string) service.RaidOutcome {
@@ -537,25 +548,28 @@ func rollRaidOutcome(tier string) service.RaidOutcome {
 	roll := rand.Intn(100)
 	outcome := service.RaidOutcome{}
 	switch {
-	case roll < 20:
-		outcome.Loss = fee * int64(1+rand.Intn(2))
+	case roll < 25:
+		outcome.Loss = fee * int64(1+rand.Intn(2)) / 2
 	case roll < 60:
-		outcome.Coins = fee * int64(2+rand.Intn(4))
+		bounds := map[string][2]int64{
+			"easy": {50, 200}, "normal": {100, 400}, "hard": {250, 700},
+		}[tier]
+		outcome.Coins = randomBetween(bounds[0], bounds[1])
 	case roll < 85:
 		outcome.Product = []string{"egg", "milk", "wool"}[rand.Intn(3)]
-		outcome.ProductAmount = int64(1 + rand.Intn(2))
+		outcome.ProductAmount = 1
 	case roll < 95:
 		outcome.Animal = []string{"chicken", "cow", "sheep"}[rand.Intn(3)]
 	default:
-		outcome.Coins = fee * int64(2+rand.Intn(3))
+		outcome.Coins = fee / 2
 		outcome.Product = []string{"egg", "milk", "wool"}[rand.Intn(3)]
 		outcome.ProductAmount = 1
 	}
-	if tier == "hard" {
-		outcome.Coins *= 2
-		outcome.Loss *= 2
-	}
 	return outcome
+}
+
+func randomBetween(min, max int64) int64 {
+	return min + int64(rand.Int63n(max-min+1))
 }
 
 func joinLines(lines []string) string {
@@ -570,9 +584,13 @@ func joinLines(lines []string) string {
 }
 
 func (c *TelegramController) roll(ctx context.Context, message *service.Message, cmd service.Command) error {
+	sendResult := c.sendUserMessage
+	if cmd.Name == "play" {
+		sendResult = c.sendDelayedUserMessage
+	}
 	account, err := c.wallet.GetAccount(ctx, message.From.ID)
 	if err == service.ErrNotRegistered {
-		return c.sendNotRegistered(ctx, message)
+		return sendResult(ctx, message, "Kamu belum terdaftar. Daftarkan akunmu dulu dengan /register.")
 	}
 	if err != nil {
 		return err
@@ -581,10 +599,10 @@ func (c *TelegramController) roll(ctx context.Context, message *service.Message,
 		cmd.Bet = account.Balance
 	}
 	if cmd.Bet <= 0 {
-		return c.sendUserMessage(ctx, message, "Saldo kamu kosong. Klaim /daily untuk mendapatkan koin.")
+		return sendResult(ctx, message, "Saldo kamu kosong. Klaim /daily untuk mendapatkan koin.")
 	}
 	if account.Balance < cmd.Bet {
-		return c.sendUserMessage(ctx, message,
+		return sendResult(ctx, message,
 			fmt.Sprintf("Saldo tidak cukup untuk taruhan %d koin. Saldo kamu %d koin; klaim /daily untuk bonus.", cmd.Bet, account.Balance))
 	}
 
@@ -598,7 +616,7 @@ func (c *TelegramController) roll(ctx context.Context, message *service.Message,
 		return err
 	}
 	if !settled {
-		return c.sendUserMessage(ctx, message,
+		return sendResult(ctx, message,
 			"Saldo tidak cukup saat taruhan diproses. Tidak ada koin yang dipotong; coba lagi.")
 	}
 	account, err = c.wallet.GetAccount(ctx, message.From.ID)
@@ -606,10 +624,10 @@ func (c *TelegramController) roll(ctx context.Context, message *service.Message,
 		return err
 	}
 	if won {
-		return c.sendUserMessage(ctx, message,
+		return sendResult(ctx, message,
 			fmt.Sprintf("🎉 Kamu menang!\n\nHadiah: %d koin\nTaruhan kembali: %d koin\nSaldo: %d koin", cmd.Bet*2, cmd.Bet, account.Balance))
 	}
-	return c.sendUserMessage(ctx, message,
+	return sendResult(ctx, message,
 		fmt.Sprintf("😿 Kamu kurang beruntung.\n\nTaruhan hilang: %d koin\nSaldo: %d koin", cmd.Bet, account.Balance))
 }
 
@@ -622,7 +640,54 @@ func (c *TelegramController) sendUserMessage(ctx context.Context, message *servi
 		message.From.ID, message.From.FirstName, text)
 }
 
-const helpText = "🎲 Bot Dadu Grup\n\nACCOUNT\n/register — buat akun, saldo awal 1.000 koin\n/balance — saldo dan statistik\n/daily — klaim 500 koin setiap 24 jam\n/gift — klaim hadiah kejutan 5.000 koin, satu kali per akun\n\nGAMES\n/play [game] [bet] — contoh: /play dart 100\n/all [game] — pertaruhkan seluruh saldo\nGame yang bisa dipakai setelah /play atau /all:\ndice → animasi dadu 🎲\ndart → dart 🎯\npenalty atau football → sepak bola ⚽\nbasket atau basketball → basket 🏀\nbowling → bowling 🎳\nslot → mesin slot 🎰\n\nTaruhan default: 100 koin. Contoh: /play penalty 250, /play 250 (dice), /play all dart. Hadiah menang total 2x taruhan.\n\nRAID\n/raid [easy|normal|hard] — masuk dungeon, default easy\nBiaya masuk: easy 100, normal 300, hard 750 koin. Bisa mendapat koin, item, atau hewan; kadang bisa rugi atau menemukan beberapa hadiah sekaligus.\n\nLOANS\n/borrow <amount> — pinjam maksimal 500 koin, jatuh tempo 24 jam\n/debt — cek hutang dan tenggat\n/pay <amount|all> — cicil atau lunasi\n\nFARM\n/pet — lihat ternak dan hasil\n/pet <chicken|cow|sheep> [amount] — beli 1 atau beberapa (maksimal 100 ternak)\n/harvest — ambil telur, susu, dan wol yang diproduksi tiap 12 jam\n/sell <egg|milk|wool> <amount|all> — jual hasil ternak\n/sell animal <animal> [amount] — jual ternak hidup di bawah harga beli\n/sell meat <animal> [amount] — potong dan jual daging; ternak akan hilang\n\nPinjaman yang lewat tenggat mendapat peringatan dan blokir pinjaman baru selama 48 jam tanpa denda."
+func (c *TelegramController) sendDelayedUserMessage(ctx context.Context, message *service.Message, text string) error {
+	// Give Telegram's dice animation time to finish before /play or /raid results appear.
+	if !wait(ctx, 2*time.Second) {
+		return ctx.Err()
+	}
+	return c.sendUserMessage(ctx, message, text)
+}
+
+const helpText = `🎲 Bot Dadu Grup
+
+ACCOUNT
+/register — buat akun, saldo awal 1.000 koin
+/balance — saldo dan statistik
+/daily — klaim 500 koin setiap 24 jam
+/gift — klaim hadiah kejutan 5.000 koin, satu kali per akun
+
+GAMES
+/play [game] [bet] — contoh: /play dart 100
+/all [game] — pertaruhkan seluruh saldo
+Game yang bisa dipakai setelah /play atau /all:
+dice → animasi dadu 🎲
+dart → dart 🎯
+penalty atau football → sepak bola ⚽
+basket atau basketball → basket 🏀
+bowling → bowling 🎳
+slot → mesin slot 🎰
+
+Taruhan default: 100 koin. Contoh: /play penalty 250, /play 250 (dice), /play all dart. Hadiah menang total 2x taruhan.
+
+RAID
+/raid [easy|normal|hard] — masuk dungeon, default easy
+Biaya masuk: easy 100, normal 300, hard 750 koin. Maksimal 3 raid per hari untuk semua tingkat.
+Hadiah koin: easy 50–200, normal 100–400, hard 250–700. Bisa mendapat item atau hewan, rugi koin, atau (jarang) beberapa hadiah sekaligus.
+
+LOANS
+/borrow <amount> — pinjam maksimal 500 koin, jatuh tempo 24 jam
+/debt — cek hutang dan tenggat
+/pay <amount|all> — cicil atau lunasi
+
+FARM
+/pet — lihat ternak dan hasil
+/pet <chicken|cow|sheep> [amount] — beli 1 atau beberapa (maksimal 100 ternak)
+/harvest — ambil telur, susu, dan wol yang diproduksi tiap 12 jam
+/sell <egg|milk|wool> <amount|all> — jual hasil ternak
+/sell animal <animal> [amount] — jual ternak hidup di bawah harga beli
+/sell meat <animal> [amount] — potong dan jual daging; ternak akan hilang
+
+Pinjaman yang lewat tenggat mendapat peringatan dan blokir pinjaman baru selama 48 jam tanpa denda.`
 
 func wait(ctx context.Context, duration time.Duration) bool {
 	timer := time.NewTimer(duration)

@@ -36,6 +36,7 @@ const (
 	WoolSellPrice      = int64(30)
 	MaximumAnimals     = 100
 	PetProductionRate  = 12 * time.Hour
+	MaximumDailyRaids  = 3
 )
 
 var ErrNotRegistered = errors.New("user is not registered")
@@ -125,8 +126,14 @@ type RaidOutcome struct {
 
 type RaidResult struct {
 	RaidOutcome
-	EntryFee int64
-	Balance  int64
+	EntryFee   int64
+	Balance    int64
+	RaidsToday int
+}
+
+// RaidDayKey uses the bot's Jakarta calendar day, independent of container timezone.
+func RaidDayKey(now time.Time) string {
+	return now.UTC().Add(7 * time.Hour).Format("2006-01-02")
 }
 
 // SettleRaid charges the entry fee and applies a raid outcome as one optimistic update.
@@ -145,6 +152,14 @@ func (s *WalletService) SettleRaid(ctx context.Context, telegramID, entryFee int
 			}
 			outcome.Loss = account.Balance - entryFee
 		}
+		day := RaidDayKey(time.Now())
+		raidsToday := account.RaidsToday
+		if account.RaidDay != day {
+			raidsToday = 0
+		}
+		if raidsToday >= MaximumDailyRaids {
+			return RaidResult{}, false, nil
+		}
 		inc := bson.M{"balance": outcome.Coins - entryFee - outcome.Loss, "revision": 1}
 		if outcome.ProductAmount > 0 {
 			field := map[string]string{"egg": "eggs", "milk": "milk", "wool": "wool"}[outcome.Product]
@@ -153,7 +168,7 @@ func (s *WalletService) SettleRaid(ctx context.Context, telegramID, entryFee int
 			}
 			inc[field] = outcome.ProductAmount
 		}
-		set := bson.M{"updated_at": time.Now().UTC()}
+		set := bson.M{"updated_at": time.Now().UTC(), "raid_day": day, "raids_today": raidsToday + 1}
 		filter := bson.M{"telegram_id": telegramID, "$or": bson.A{
 			bson.M{"revision": account.Revision}, bson.M{"revision": bson.M{"$exists": false}},
 		}}
@@ -182,7 +197,7 @@ func (s *WalletService) SettleRaid(ctx context.Context, telegramID, entryFee int
 			return RaidResult{}, false, fmt.Errorf("settle raid: %w", err)
 		}
 		if result.MatchedCount == 1 {
-			return RaidResult{RaidOutcome: outcome, EntryFee: entryFee, Balance: account.Balance + inc["balance"].(int64)}, true, nil
+			return RaidResult{RaidOutcome: outcome, EntryFee: entryFee, Balance: account.Balance + inc["balance"].(int64), RaidsToday: raidsToday + 1}, true, nil
 		}
 	}
 	return RaidResult{}, false, fmt.Errorf("settle raid: account changed repeatedly, retry")
