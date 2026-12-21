@@ -487,7 +487,7 @@ func (c *TelegramController) gift(ctx context.Context, message *service.Message)
 }
 
 func (c *TelegramController) raid(ctx context.Context, message *service.Message, tier string) error {
-	fees := map[string]int64{"easy": 100, "normal": 300, "hard": 750}
+	fees := map[string]int64{"easy": 100, "normal": 300, "hard": 700}
 	fee, ok := fees[tier]
 	if !ok {
 		return c.sendDelayedUserMessage(ctx, message, "Tingkatan raid tidak dikenal. Pilih easy, normal, atau hard.")
@@ -544,7 +544,7 @@ func (c *TelegramController) raid(ctx context.Context, message *service.Message,
 }
 
 func rollRaidOutcome(tier string) service.RaidOutcome {
-	fee := map[string]int64{"easy": 100, "normal": 300, "hard": 750}[tier]
+	fee := map[string]int64{"easy": 100, "normal": 300, "hard": 700}[tier]
 	roll := rand.Intn(100)
 	outcome := service.RaidOutcome{}
 	switch {
@@ -552,7 +552,7 @@ func rollRaidOutcome(tier string) service.RaidOutcome {
 		outcome.Loss = fee * int64(1+rand.Intn(2)) / 2
 	case roll < 60:
 		bounds := map[string][2]int64{
-			"easy": {50, 200}, "normal": {100, 400}, "hard": {250, 700},
+			"easy": {50, 400}, "normal": {150, 600}, "hard": {350, 1200},
 		}[tier]
 		outcome.Coins = randomBetween(bounds[0], bounds[1])
 	case roll < 85:
@@ -671,8 +671,8 @@ Taruhan default: 100 koin. Contoh: /play penalty 250, /play 250 (dice), /play al
 
 RAID
 /raid [easy|normal|hard] — masuk dungeon, default easy
-Biaya masuk: easy 100, normal 300, hard 750 koin. Maksimal 3 raid per hari untuk semua tingkat.
-Hadiah koin: easy 50–200, normal 100–400, hard 250–700. Bisa mendapat item atau hewan, rugi koin, atau (jarang) beberapa hadiah sekaligus.
+Biaya masuk: easy 100, normal 300, hard 700 koin. Maksimal 3 raid per hari untuk semua tingkat.
+Hadiah koin: easy 50–400, normal 150–600, hard 350–1200. Bisa mendapat item atau hewan, rugi koin, atau (jarang) beberapa hadiah sekaligus.
 
 LOANS
 /borrow <amount> — pinjam maksimal 500 koin, jatuh tempo 24 jam
