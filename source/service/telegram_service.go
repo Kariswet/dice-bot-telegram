@@ -83,6 +83,7 @@ type Command struct {
 	Animal  string
 	Product string
 	Meat    bool
+	Tier    string
 }
 
 func ParseCommand(text string) (Command, bool) {
@@ -100,11 +101,23 @@ func ParseCommand(text string) (Command, bool) {
 		name = "help"
 	}
 	switch name {
-	case "help", "register", "balance", "daily":
+	case "help", "register", "balance", "daily", "gift":
 		if len(fields) != 1 {
 			return Command{}, false
 		}
 		return Command{Name: name}, true
+	case "raid":
+		if len(fields) > 2 {
+			return Command{}, false
+		}
+		tier := "easy"
+		if len(fields) == 2 {
+			tier = strings.ToLower(fields[1])
+		}
+		if tier != "easy" && tier != "normal" && tier != "hard" {
+			return Command{}, false
+		}
+		return Command{Name: name, Tier: tier}, true
 	case "play":
 		return parsePlayCommand(fields[1:])
 	case "all":

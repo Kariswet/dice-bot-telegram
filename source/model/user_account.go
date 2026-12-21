@@ -22,6 +22,7 @@ type UserAccount struct {
 	BorrowBlockedUntil time.Time          `bson:"borrow_blocked_until,omitempty" json:"borrow_blocked_until,omitempty"`
 	Revision           int64              `bson:"revision" json:"revision"`
 	DailyClaimedAt     time.Time          `bson:"daily_claimed_at,omitempty" json:"daily_claimed_at,omitempty"`
+	GiftClaimed        bool               `bson:"gift_claimed,omitempty" json:"gift_claimed,omitempty"`
 	RegisteredAt       time.Time          `bson:"registered_at" json:"registered_at"`
 	UpdatedAt          time.Time          `bson:"updated_at" json:"updated_at"`
 }

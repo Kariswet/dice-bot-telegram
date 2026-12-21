@@ -115,6 +115,107 @@ func (s *WalletService) SettleRoll(ctx context.Context, telegramID, bet int64, w
 	return result.MatchedCount == 1, nil
 }
 
+type RaidOutcome struct {
+	Coins         int64
+	Loss          int64
+	Product       string
+	ProductAmount int64
+	Animal        string
+}
+
+type RaidResult struct {
+	RaidOutcome
+	EntryFee int64
+	Balance  int64
+}
+
+// SettleRaid charges the entry fee and applies a raid outcome as one optimistic update.
+func (s *WalletService) SettleRaid(ctx context.Context, telegramID, entryFee int64, outcome RaidOutcome) (RaidResult, bool, error) {
+	if entryFee <= 0 || outcome.Loss < 0 || outcome.Coins < 0 || outcome.ProductAmount < 0 {
+		return RaidResult{}, false, fmt.Errorf("invalid raid outcome")
+	}
+	for attempt := 0; attempt < 5; attempt++ {
+		account, err := s.GetAccount(ctx, telegramID)
+		if err != nil {
+			return RaidResult{}, false, err
+		}
+		if account.Balance < entryFee+outcome.Loss {
+			if account.Balance < entryFee {
+				return RaidResult{}, false, nil
+			}
+			outcome.Loss = account.Balance - entryFee
+		}
+		inc := bson.M{"balance": outcome.Coins - entryFee - outcome.Loss, "revision": 1}
+		if outcome.ProductAmount > 0 {
+			field := map[string]string{"egg": "eggs", "milk": "milk", "wool": "wool"}[outcome.Product]
+			if field == "" {
+				return RaidResult{}, false, fmt.Errorf("unsupported raid item")
+			}
+			inc[field] = outcome.ProductAmount
+		}
+		set := bson.M{"updated_at": time.Now().UTC()}
+		filter := bson.M{"telegram_id": telegramID, "$or": bson.A{
+			bson.M{"revision": account.Revision}, bson.M{"revision": bson.M{"$exists": false}},
+		}}
+		if outcome.Animal != "" {
+			if animalPurchasePrice(outcome.Animal) == 0 {
+				return RaidResult{}, false, fmt.Errorf("unsupported raid animal")
+			}
+			var total int64
+			for _, lot := range account.PetLots {
+				total += lot.Count
+			}
+			if total >= MaximumAnimals {
+				// Keep the reward useful when the farm has reached its animal limit.
+				outcome.Coins += animalSalePrice(outcome.Animal, false)
+				inc["balance"] = inc["balance"].(int64) + animalSalePrice(outcome.Animal, false)
+				outcome.Animal = ""
+			} else {
+				lots := append(append([]model.PetLot(nil), account.PetLots...), model.PetLot{
+					Type: outcome.Animal, Count: 1, ProductionAt: time.Now().UTC(),
+				})
+				set["pet_lots"] = lots
+			}
+		}
+		result, err := s.collection.UpdateOne(ctx, filter, bson.M{"$inc": inc, "$set": set})
+		if err != nil {
+			return RaidResult{}, false, fmt.Errorf("settle raid: %w", err)
+		}
+		if result.MatchedCount == 1 {
+			return RaidResult{RaidOutcome: outcome, EntryFee: entryFee, Balance: account.Balance + inc["balance"].(int64)}, true, nil
+		}
+	}
+	return RaidResult{}, false, fmt.Errorf("settle raid: account changed repeatedly, retry")
+}
+
+const GiftReward = int64(5000)
+
+// ClaimGift grants the one-time account gift using a conditional update.
+func (s *WalletService) ClaimGift(ctx context.Context, telegramID int64) (bool, int64, error) {
+	var account model.UserAccount
+	result := s.collection.FindOneAndUpdate(ctx,
+		bson.M{"telegram_id": telegramID, "gift_claimed": bson.M{"$ne": true}},
+		bson.M{
+			"$inc": bson.M{"balance": GiftReward, "revision": 1},
+			"$set": bson.M{"gift_claimed": true, "updated_at": time.Now().UTC()},
+		},
+		options.FindOneAndUpdate().SetReturnDocument(options.After),
+	)
+	if errors.Is(result.Err(), mongo.ErrNoDocuments) {
+		if _, err := s.GetAccount(ctx, telegramID); err != nil {
+			return false, 0, err
+		}
+		return false, 0, nil
+	}
+	if result.Err() != nil {
+		return false, 0, fmt.Errorf("claim gift: %w", result.Err())
+	}
+	if err := result.Decode(&account); err != nil {
+		return false, 0, fmt.Errorf("decode claimed gift account: %w", err)
+	}
+	return true, account.Balance, nil
+}
+
 func (s *WalletService) ClaimDaily(ctx context.Context, telegramID int64) (bool, error) {
 	now := time.Now().UTC()
 	eligibleSince := now.Add(-DailyCooldown)
