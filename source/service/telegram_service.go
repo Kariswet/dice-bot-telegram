@@ -84,6 +84,8 @@ type Command struct {
 	Product string
 	Meat    bool
 	Tier    string
+	Item    string
+	ItemUse bool
 }
 
 func ParseCommand(text string) (Command, bool) {
@@ -141,6 +143,22 @@ func ParseCommand(text string) (Command, bool) {
 			return Command{}, false
 		}
 		return Command{Name: name}, true
+	case "item":
+		if len(fields) == 1 {
+			return Command{Name: name}, true
+		}
+		if (len(fields) != 3 && len(fields) != 4) || !strings.EqualFold(fields[1], "use") || !supportedFarmItem(fields[2]) {
+			return Command{}, false
+		}
+		amount := int64(1)
+		if len(fields) == 4 {
+			parsed, err := strconv.ParseInt(fields[3], 10, 64)
+			if err != nil || parsed < 1 || parsed > 100 {
+				return Command{}, false
+			}
+			amount = parsed
+		}
+		return Command{Name: name, Item: strings.ToLower(fields[2]), ItemUse: true, Amount: amount}, true
 	case "pet":
 		if len(fields) == 1 {
 			return Command{Name: name}, true
@@ -183,6 +201,10 @@ func ParseCommand(text string) (Command, bool) {
 	default:
 		return Command{}, false
 	}
+}
+
+func supportedFarmItem(item string) bool {
+	return strings.EqualFold(item, "radio") || strings.EqualFold(item, "fertilizer")
 }
 
 const DefaultBet = int64(100)

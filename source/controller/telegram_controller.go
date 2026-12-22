@@ -81,6 +81,8 @@ func (c *TelegramController) handleUpdate(ctx context.Context, update service.Up
 		return c.repay(ctx, message, cmd)
 	case "pet":
 		return c.pet(ctx, message, cmd)
+	case "item":
+		return c.item(ctx, message, cmd)
 	case "harvest":
 		return c.harvest(ctx, message)
 	case "sell":
@@ -253,7 +255,39 @@ func (c *TelegramController) pet(ctx context.Context, message *service.Message, 
 		nextText = nextProduction.Format("02 Jan 2006 15:04 UTC")
 	}
 	return c.sendUserMessage(ctx, message,
-		fmt.Sprintf("🐾 Peternakanmu\n\n🐔 Ayam: %d\n🐄 Sapi: %d\n🐑 Domba: %d\n\n🥚 Telur: %d\n🥛 Susu: %d\n🧶 Wol: %d\n\nPanen berikutnya: %s\nGunakan /harvest untuk mengambil hasil.", chickenCount, cowCount, sheepCount, account.Eggs, account.Milk, account.Wool, nextText))
+		fmt.Sprintf("🐾 Ternakmu\n\n🐔 Ayam: %d\n🐄 Sapi: %d\n🐑 Domba: %d\n\nPanen berikutnya: %s\nGunakan /harvest untuk mengambil hasil.", chickenCount, cowCount, sheepCount, nextText))
+}
+
+func (c *TelegramController) item(ctx context.Context, message *service.Message, cmd service.Command) error {
+	if cmd.ItemUse {
+		used, animalCount, err := c.wallet.UseProductionItem(ctx, message.From.ID, cmd.Item, cmd.Amount)
+		if err == service.ErrNotRegistered {
+			return c.sendNotRegistered(ctx, message)
+		}
+		if err != nil {
+			return err
+		}
+		if !used {
+			return c.sendUserMessage(ctx, message, "Item tidak cukup atau kamu belum memiliki ternak yang bisa dipercepat. Cek /item dan /pet.")
+		}
+		advance := int64(6)
+		label := "radio"
+		if cmd.Item == "fertilizer" {
+			advance = 3
+			label = "pupuk"
+		}
+		return c.sendUserMessage(ctx, message, fmt.Sprintf("⚡ %d %s digunakan\n\nWaktu produksi semua ternak dipercepat %d jam.\nTernak terdampak: %d\nCek hasil dengan /harvest.", cmd.Amount, label, advance*cmd.Amount, animalCount))
+	}
+
+	account, err := c.wallet.GetAccount(ctx, message.From.ID)
+	if err == service.ErrNotRegistered {
+		return c.sendNotRegistered(ctx, message)
+	}
+	if err != nil {
+		return err
+	}
+	return c.sendUserMessage(ctx, message,
+		fmt.Sprintf("🎒 Inventaris\n\n🥚 Telur: %d\n🥛 Susu: %d\n🧶 Wol: %d\n📻 Radio: %d\n🌱 Pupuk: %d\n\n/item use radio [jumlah] — percepat produksi 6 jam per radio\n/item use fertilizer [jumlah] — percepat produksi 3 jam per pupuk\n/sell egg|milk|wool <jumlah|all> — jual hasil ternak", account.Eggs, account.Milk, account.Wool, account.Items["radio"], account.Items["fertilizer"]))
 }
 
 func (c *TelegramController) harvest(ctx context.Context, message *service.Message) error {
@@ -556,13 +590,13 @@ func rollRaidOutcome(tier string) service.RaidOutcome {
 		}[tier]
 		outcome.Coins = randomBetween(bounds[0], bounds[1])
 	case roll < 85:
-		outcome.Product = []string{"egg", "milk", "wool"}[rand.Intn(3)]
+		outcome.Product = []string{"egg", "milk", "wool", "radio", "fertilizer"}[rand.Intn(5)]
 		outcome.ProductAmount = 1
 	case roll < 95:
 		outcome.Animal = []string{"chicken", "cow", "sheep"}[rand.Intn(3)]
 	default:
 		outcome.Coins = fee / 2
-		outcome.Product = []string{"egg", "milk", "wool"}[rand.Intn(3)]
+		outcome.Product = []string{"egg", "milk", "wool", "radio", "fertilizer"}[rand.Intn(5)]
 		outcome.ProductAmount = 1
 	}
 	return outcome
@@ -680,9 +714,12 @@ LOANS
 /pay <amount|all> — cicil atau lunasi
 
 FARM
-/pet — lihat ternak dan hasil
+/pet — lihat daftar ternak
 /pet <chicken|cow|sheep> [amount] — beli 1 atau beberapa (maksimal 100 ternak)
 /harvest — ambil telur, susu, dan wol yang diproduksi tiap 12 jam
+/item — lihat telur, susu, wol, dan item dari raid
+/item use radio [amount] — percepat produksi ternak 6 jam per radio
+/item use fertilizer [amount] — percepat produksi ternak 3 jam per pupuk
 /sell <egg|milk|wool> <amount|all> — jual hasil ternak
 /sell animal <animal> [amount] — jual ternak hidup di bawah harga beli
 /sell meat <animal> [amount] — potong dan jual daging; ternak akan hilang

@@ -163,10 +163,13 @@ func (s *WalletService) SettleRaid(ctx context.Context, telegramID, entryFee int
 		inc := bson.M{"balance": outcome.Coins - entryFee - outcome.Loss, "revision": 1}
 		if outcome.ProductAmount > 0 {
 			field := map[string]string{"egg": "eggs", "milk": "milk", "wool": "wool"}[outcome.Product]
-			if field == "" {
+			if field != "" {
+				inc[field] = outcome.ProductAmount
+			} else if outcome.Product == "radio" || outcome.Product == "fertilizer" {
+				inc["items."+outcome.Product] = outcome.ProductAmount
+			} else {
 				return RaidResult{}, false, fmt.Errorf("unsupported raid item")
 			}
-			inc[field] = outcome.ProductAmount
 		}
 		set := bson.M{"updated_at": time.Now().UTC(), "raid_day": day, "raids_today": raidsToday + 1}
 		filter := bson.M{"telegram_id": telegramID, "$or": bson.A{
@@ -201,6 +204,59 @@ func (s *WalletService) SettleRaid(ctx context.Context, telegramID, entryFee int
 		}
 	}
 	return RaidResult{}, false, fmt.Errorf("settle raid: account changed repeatedly, retry")
+}
+
+// UseProductionItem advances every supported animal lot by the item's production boost.
+func (s *WalletService) UseProductionItem(ctx context.Context, telegramID int64, item string, amount int64) (bool, int64, error) {
+	boostPerItem := time.Duration(0)
+	switch item {
+	case "radio":
+		boostPerItem = 6 * time.Hour
+	case "fertilizer":
+		boostPerItem = 3 * time.Hour
+	default:
+		return false, 0, fmt.Errorf("unsupported production item")
+	}
+	if amount <= 0 || amount > 100 {
+		return false, 0, fmt.Errorf("item amount must be between 1 and 100")
+	}
+	for attempt := 0; attempt < 5; attempt++ {
+		account, err := s.GetAccount(ctx, telegramID)
+		if err != nil {
+			return false, 0, err
+		}
+		if account.Items[item] < amount {
+			return false, 0, nil
+		}
+		lots := append([]model.PetLot(nil), account.PetLots...)
+		var animals int64
+		for i := range lots {
+			if lots[i].Type == "chicken" || lots[i].Type == "cow" || lots[i].Type == "sheep" {
+				animals += lots[i].Count
+				lots[i].ProductionAt = lots[i].ProductionAt.Add(-boostPerItem * time.Duration(amount))
+			}
+		}
+		if animals == 0 {
+			return false, 0, nil
+		}
+		now := time.Now().UTC()
+		result, err := s.collection.UpdateOne(ctx,
+			bson.M{"telegram_id": telegramID, "items." + item: bson.M{"$gte": amount}, "$or": bson.A{
+				bson.M{"revision": account.Revision}, bson.M{"revision": bson.M{"$exists": false}},
+			}},
+			bson.M{
+				"$inc": bson.M{"items." + item: -amount, "revision": 1},
+				"$set": bson.M{"pet_lots": lots, "updated_at": now},
+			},
+		)
+		if err != nil {
+			return false, 0, fmt.Errorf("use production item: %w", err)
+		}
+		if result.MatchedCount == 1 {
+			return true, animals, nil
+		}
+	}
+	return false, 0, fmt.Errorf("use production item: account changed repeatedly, retry")
 }
 
 const GiftReward = int64(5000)
