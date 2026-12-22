@@ -19,7 +19,7 @@ const (
 	StartingBalance    = int64(1000)
 	DailyReward        = int64(500)
 	DailyCooldown      = 24 * time.Hour
-	MaximumLoan        = int64(500)
+	MaximumLoan        = int64(10000)
 	LoanTerm           = 24 * time.Hour
 	LoanBlockDuration  = 48 * time.Hour
 	ChickenPrice       = int64(300)
@@ -117,11 +117,10 @@ func (s *WalletService) SettleRoll(ctx context.Context, telegramID, bet int64, w
 }
 
 type RaidOutcome struct {
-	Coins         int64
-	Loss          int64
-	Product       string
-	ProductAmount int64
-	Animal        string
+	Coins    int64
+	Loss     int64
+	Products map[string]int64
+	Animal   string
 }
 
 type RaidResult struct {
@@ -138,7 +137,7 @@ func RaidDayKey(now time.Time) string {
 
 // SettleRaid charges the entry fee and applies a raid outcome as one optimistic update.
 func (s *WalletService) SettleRaid(ctx context.Context, telegramID, entryFee int64, outcome RaidOutcome) (RaidResult, bool, error) {
-	if entryFee <= 0 || outcome.Loss < 0 || outcome.Coins < 0 || outcome.ProductAmount < 0 {
+	if entryFee <= 0 || outcome.Loss < 0 || outcome.Coins < 0 {
 		return RaidResult{}, false, fmt.Errorf("invalid raid outcome")
 	}
 	for attempt := 0; attempt < 5; attempt++ {
@@ -161,12 +160,15 @@ func (s *WalletService) SettleRaid(ctx context.Context, telegramID, entryFee int
 			return RaidResult{}, false, nil
 		}
 		inc := bson.M{"balance": outcome.Coins - entryFee - outcome.Loss, "revision": 1}
-		if outcome.ProductAmount > 0 {
-			field := map[string]string{"egg": "eggs", "milk": "milk", "wool": "wool"}[outcome.Product]
+		for product, amount := range outcome.Products {
+			if amount <= 0 {
+				return RaidResult{}, false, fmt.Errorf("raid item amount must be positive")
+			}
+			field := map[string]string{"egg": "eggs", "milk": "milk", "wool": "wool"}[product]
 			if field != "" {
-				inc[field] = outcome.ProductAmount
-			} else if outcome.Product == "radio" || outcome.Product == "fertilizer" {
-				inc["items."+outcome.Product] = outcome.ProductAmount
+				inc[field] = amount
+			} else if product == "radio" || product == "fertilizer" {
+				inc["items."+product] = amount
 			} else {
 				return RaidResult{}, false, fmt.Errorf("unsupported raid item")
 			}
@@ -259,7 +261,7 @@ func (s *WalletService) UseProductionItem(ctx context.Context, telegramID int64,
 	return false, 0, fmt.Errorf("use production item: account changed repeatedly, retry")
 }
 
-const GiftReward = int64(5000)
+const GiftReward = int64(10000)
 
 // ClaimGift grants the one-time account gift using a conditional update.
 func (s *WalletService) ClaimGift(ctx context.Context, telegramID int64) (bool, int64, error) {

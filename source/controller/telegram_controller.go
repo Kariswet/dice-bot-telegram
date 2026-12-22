@@ -521,7 +521,7 @@ func (c *TelegramController) gift(ctx context.Context, message *service.Message)
 }
 
 func (c *TelegramController) raid(ctx context.Context, message *service.Message, tier string) error {
-	fees := map[string]int64{"easy": 100, "normal": 300, "hard": 700}
+	fees := map[string]int64{"easy": 100, "normal": 300, "hard": 500}
 	fee, ok := fees[tier]
 	if !ok {
 		return c.sendDelayedUserMessage(ctx, message, "Tingkatan raid tidak dikenal. Pilih easy, normal, atau hard.")
@@ -564,13 +564,15 @@ func (c *TelegramController) raid(ctx context.Context, message *service.Message,
 	if result.Coins > 0 {
 		lines = append(lines, fmt.Sprintf("💰 Harta ditemukan: +%d koin", result.Coins))
 	}
-	if result.ProductAmount > 0 {
-		lines = append(lines, fmt.Sprintf("🎒 Item ditemukan: %d %s", result.ProductAmount, result.Product))
+	for _, item := range []string{"egg", "milk", "wool", "radio", "fertilizer"} {
+		if amount := result.Products[item]; amount > 0 {
+			lines = append(lines, fmt.Sprintf("🎒 Item ditemukan: %d %s", amount, item))
+		}
 	}
 	if result.Animal != "" {
 		lines = append(lines, fmt.Sprintf("🐾 Hewan ditemukan: 1 %s (sudah masuk peternakan)", result.Animal))
 	}
-	if result.Loss == 0 && result.Coins == 0 && result.ProductAmount == 0 && result.Animal == "" {
+	if result.Loss == 0 && result.Coins == 0 && len(result.Products) == 0 && result.Animal == "" {
 		lines = append(lines, "Kamu pulang tanpa harta.")
 	}
 	lines = append(lines, "", fmt.Sprintf("Saldo sekarang: %d koin", result.Balance))
@@ -578,28 +580,47 @@ func (c *TelegramController) raid(ctx context.Context, message *service.Message,
 }
 
 func rollRaidOutcome(tier string) service.RaidOutcome {
-	fee := map[string]int64{"easy": 100, "normal": 300, "hard": 700}[tier]
+	fee := map[string]int64{"easy": 100, "normal": 300, "hard": 500}[tier]
 	roll := rand.Intn(100)
 	outcome := service.RaidOutcome{}
 	switch {
-	case roll < 25:
+	case roll < 15:
 		outcome.Loss = fee * int64(1+rand.Intn(2)) / 2
-	case roll < 60:
+	case roll < 18:
+		outcome.Products = map[string]int64{randomFarmProduct(): 1}
+	case roll < 38:
+		outcome.Products = map[string]int64{randomFarmProduct(): int64(2 + rand.Intn(2))}
+	case roll < 58:
+		first, second := randomFarmPair()
+		outcome.Products = map[string]int64{first: 1, second: 1}
+	case roll < 73:
+		goldBounds := map[string][2]int64{
+			"easy": {125, 225}, "normal": {175, 275}, "hard": {225, 350},
+		}[tier]
+		outcome.Coins = randomBetween(goldBounds[0], goldBounds[1])
+		outcome.Products = map[string]int64{randomFarmProduct(): 1}
+	case roll < 85:
 		bounds := map[string][2]int64{
-			"easy": {50, 400}, "normal": {150, 600}, "hard": {350, 1200},
+			"easy": {75, 175}, "normal": {125, 300}, "hard": {350, 700},
 		}[tier]
 		outcome.Coins = randomBetween(bounds[0], bounds[1])
-	case roll < 85:
-		outcome.Product = []string{"egg", "milk", "wool", "radio", "fertilizer"}[rand.Intn(5)]
-		outcome.ProductAmount = 1
-	case roll < 95:
+	case roll < 92:
 		outcome.Animal = []string{"chicken", "cow", "sheep"}[rand.Intn(3)]
 	default:
-		outcome.Coins = fee / 2
-		outcome.Product = []string{"egg", "milk", "wool", "radio", "fertilizer"}[rand.Intn(5)]
-		outcome.ProductAmount = 1
+		outcome.Products = map[string]int64{[]string{"radio", "fertilizer"}[rand.Intn(2)]: 1}
 	}
 	return outcome
+}
+
+func randomFarmProduct() string {
+	return []string{"egg", "milk", "wool"}[rand.Intn(3)]
+}
+
+func randomFarmPair() (string, string) {
+	products := []string{"egg", "milk", "wool"}
+	first := rand.Intn(len(products))
+	second := (first + 1 + rand.Intn(len(products)-1)) % len(products)
+	return products[first], products[second]
 }
 
 func randomBetween(min, max int64) int64 {
@@ -705,11 +726,11 @@ Taruhan default: 100 koin. Contoh: /play penalty 250, /play 250 (dice), /play al
 
 RAID
 /raid [easy|normal|hard] — masuk dungeon, default easy
-Biaya masuk: easy 100, normal 300, hard 700 koin. Maksimal 3 raid per hari untuk semua tingkat.
-Hadiah koin: easy 50–400, normal 150–600, hard 350–1200. Bisa mendapat item atau hewan, rugi koin, atau (jarang) beberapa hadiah sekaligus.
+Biaya masuk: easy 100, normal 300, hard 500 koin. Maksimal 3 raid per hari untuk semua tingkat.
+Hadiah koin: easy 75–175, normal 125–300, hard 350–700. Peluang mendapat tepat 1 egg/milk/wool hanya 3%; biasanya hasil ternak datang 2–3 sejenis atau dua jenis masing-masing 1. Kadang item disertai 125–350 koin (jumlah menyesuaikan tingkat raid). Raid juga bisa memberi hewan, radio, pupuk, atau kerugian.
 
 LOANS
-/borrow <amount> — pinjam maksimal 500 koin, jatuh tempo 24 jam
+/borrow <amount> — pinjam maksimal 10.000 koin, jatuh tempo 24 jam
 /debt — cek hutang dan tenggat
 /pay <amount|all> — cicil atau lunasi
 
