@@ -73,19 +73,21 @@ type apiResponse[T any] struct {
 }
 
 type Command struct {
-	Name    string
-	Emoji   string
-	Bet     int64
-	AllIn   bool
-	Amount  int64
-	All     bool
-	PetBuy  bool
-	Animal  string
-	Product string
-	Meat    bool
-	Tier    string
-	Item    string
-	ItemUse bool
+	Name         string
+	Emoji        string
+	Bet          int64
+	AllIn        bool
+	Amount       int64
+	All          bool
+	PetBuy       bool
+	Animal       string
+	Product      string
+	Meat         bool
+	Tier         string
+	Item         string
+	ItemUse      bool
+	Recipient    string
+	TransferType string
 }
 
 func ParseCommand(text string) (Command, bool) {
@@ -120,6 +122,37 @@ func ParseCommand(text string) (Command, bool) {
 			return Command{}, false
 		}
 		return Command{Name: name, Tier: tier}, true
+	case "send":
+		if len(fields) < 4 || len(fields) > 5 || strings.TrimPrefix(fields[1], "@") == "" {
+			return Command{}, false
+		}
+		target := strings.TrimPrefix(fields[1], "@")
+		transferType := strings.ToLower(fields[2])
+		if transferType == "gold" && len(fields) == 4 {
+			amount, err := strconv.ParseInt(fields[3], 10, 64)
+			if err == nil && amount > 0 && amount <= 1_000_000_000 {
+				return Command{Name: name, Recipient: target, TransferType: transferType, Amount: amount}, true
+			}
+		}
+		if transferType == "item" && len(fields) == 5 {
+			amount, err := strconv.ParseInt(fields[4], 10, 64)
+			item := strings.ToLower(fields[3])
+			if err == nil && amount > 0 && amount <= 1_000_000_000 && (supportedProduct(item) || supportedFarmItem(item)) {
+				return Command{Name: name, Recipient: target, TransferType: transferType, Item: item, Amount: amount}, true
+			}
+		}
+		if transferType == "pet" && (len(fields) == 4 || len(fields) == 5) && supportedAnimal(fields[3]) {
+			amount := int64(1)
+			if len(fields) == 5 {
+				parsed, err := strconv.ParseInt(fields[4], 10, 64)
+				if err != nil || parsed <= 0 || parsed > MaximumAnimals {
+					return Command{}, false
+				}
+				amount = parsed
+			}
+			return Command{Name: name, Recipient: target, TransferType: transferType, Animal: strings.ToLower(fields[3]), Amount: amount}, true
+		}
+		return Command{}, false
 	case "play":
 		return parsePlayCommand(fields[1:])
 	case "all":

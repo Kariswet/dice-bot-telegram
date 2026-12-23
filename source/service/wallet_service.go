@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"dice-bot-telegram/config"
 	"dice-bot-telegram/model"
 
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
@@ -97,6 +100,224 @@ func (s *WalletService) GetAccount(ctx context.Context, telegramID int64) (model
 		return model.UserAccount{}, fmt.Errorf("get user account: %w", err)
 	}
 	return account, nil
+}
+
+func (s *WalletService) GetAccountByUsername(ctx context.Context, username string) (model.UserAccount, error) {
+	username = strings.TrimPrefix(strings.TrimSpace(username), "@")
+	if username == "" {
+		return model.UserAccount{}, ErrNotRegistered
+	}
+	var account model.UserAccount
+	pattern := "^" + regexp.QuoteMeta(username) + "$"
+	err := s.collection.FindOne(ctx, bson.M{"username": primitive.Regex{Pattern: pattern, Options: "i"}}).Decode(&account)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return model.UserAccount{}, ErrNotRegistered
+	}
+	if err != nil {
+		return model.UserAccount{}, fmt.Errorf("find recipient by username: %w", err)
+	}
+	return account, nil
+}
+
+func (s *WalletService) TransferGold(ctx context.Context, senderID, recipientID, amount int64) (bool, error) {
+	if senderID == recipientID || amount <= 0 {
+		return false, fmt.Errorf("invalid gold transfer")
+	}
+	debited, err := s.collection.UpdateOne(ctx,
+		bson.M{"telegram_id": senderID, "balance": bson.M{"$gte": amount}},
+		bson.M{"$inc": bson.M{"balance": -amount, "revision": 1}, "$set": bson.M{"updated_at": time.Now().UTC()}},
+	)
+	if err != nil {
+		return false, fmt.Errorf("debit gold transfer: %w", err)
+	}
+	if debited.MatchedCount != 1 {
+		return false, nil
+	}
+	credited, err := s.collection.UpdateOne(ctx,
+		bson.M{"telegram_id": recipientID},
+		bson.M{"$inc": bson.M{"balance": amount, "revision": 1}, "$set": bson.M{"updated_at": time.Now().UTC()}},
+	)
+	if err == nil && credited.MatchedCount == 1 {
+		return true, nil
+	}
+	if refundErr := s.refundGold(ctx, senderID, amount); refundErr != nil {
+		return false, fmt.Errorf("credit gold transfer failed (%v), refund failed: %w", err, refundErr)
+	}
+	if err != nil {
+		return false, fmt.Errorf("credit gold transfer: %w", err)
+	}
+	return false, nil
+}
+
+func (s *WalletService) refundGold(ctx context.Context, telegramID, amount int64) error {
+	_, err := s.collection.UpdateOne(ctx, bson.M{"telegram_id": telegramID}, bson.M{
+		"$inc": bson.M{"balance": amount, "revision": 1}, "$set": bson.M{"updated_at": time.Now().UTC()},
+	})
+	if err != nil {
+		return fmt.Errorf("refund gold transfer: %w", err)
+	}
+	return nil
+}
+
+func (s *WalletService) TransferItem(ctx context.Context, senderID, recipientID int64, item string, amount int64) (bool, error) {
+	if senderID == recipientID || amount <= 0 {
+		return false, fmt.Errorf("invalid item transfer")
+	}
+	field := map[string]string{"egg": "eggs", "milk": "milk", "wool": "wool"}[item]
+	if field == "" && (item == "radio" || item == "fertilizer") {
+		field = "items." + item
+	}
+	if field == "" {
+		return false, fmt.Errorf("unsupported item transfer")
+	}
+	debited, err := s.collection.UpdateOne(ctx,
+		bson.M{"telegram_id": senderID, field: bson.M{"$gte": amount}},
+		bson.M{"$inc": bson.M{field: -amount, "revision": 1}, "$set": bson.M{"updated_at": time.Now().UTC()}},
+	)
+	if err != nil {
+		return false, fmt.Errorf("debit item transfer: %w", err)
+	}
+	if debited.MatchedCount != 1 {
+		return false, nil
+	}
+	credited, err := s.collection.UpdateOne(ctx, bson.M{"telegram_id": recipientID}, bson.M{
+		"$inc": bson.M{field: amount, "revision": 1}, "$set": bson.M{"updated_at": time.Now().UTC()},
+	})
+	if err == nil && credited.MatchedCount == 1 {
+		return true, nil
+	}
+	if refundErr := s.refundItem(ctx, senderID, field, amount); refundErr != nil {
+		return false, fmt.Errorf("credit item transfer failed (%v), refund failed: %w", err, refundErr)
+	}
+	if err != nil {
+		return false, fmt.Errorf("credit item transfer: %w", err)
+	}
+	return false, nil
+}
+
+func (s *WalletService) refundItem(ctx context.Context, telegramID int64, field string, amount int64) error {
+	_, err := s.collection.UpdateOne(ctx, bson.M{"telegram_id": telegramID}, bson.M{
+		"$inc": bson.M{field: amount, "revision": 1}, "$set": bson.M{"updated_at": time.Now().UTC()},
+	})
+	if err != nil {
+		return fmt.Errorf("refund item transfer: %w", err)
+	}
+	return nil
+}
+
+func (s *WalletService) TransferAnimal(ctx context.Context, senderID, recipientID int64, animal string, amount int64) (bool, error) {
+	if senderID == recipientID || !supportedAnimal(animal) || amount <= 0 || amount > MaximumAnimals {
+		return false, fmt.Errorf("invalid animal transfer")
+	}
+	for attempt := 0; attempt < 5; attempt++ {
+		sender, err := s.GetAccount(ctx, senderID)
+		if err != nil {
+			return false, err
+		}
+		senderLots, movedLots, found := splitAnimalLots(sender.PetLots, animal, amount)
+		if !found {
+			return false, nil
+		}
+		debited, err := s.collection.UpdateOne(ctx, bson.M{"telegram_id": senderID, "$or": bson.A{
+			bson.M{"revision": sender.Revision}, bson.M{"revision": bson.M{"$exists": false}},
+		}}, bson.M{"$inc": bson.M{"revision": 1}, "$set": bson.M{"pet_lots": senderLots, "updated_at": time.Now().UTC()}})
+		if err != nil {
+			return false, fmt.Errorf("debit animal transfer: %w", err)
+		}
+		if debited.MatchedCount != 1 {
+			continue
+		}
+		credited, err := s.creditAnimals(ctx, recipientID, movedLots)
+		if err == nil && credited {
+			return true, nil
+		}
+		if refundErr := s.restoreAnimals(ctx, senderID, movedLots); refundErr != nil {
+			return false, fmt.Errorf("credit animal transfer failed (%v), refund failed: %w", err, refundErr)
+		}
+		if err != nil {
+			return false, fmt.Errorf("credit animal transfer: %w", err)
+		}
+		return false, nil
+	}
+	return false, fmt.Errorf("transfer animals: sender account changed repeatedly, retry")
+}
+
+func splitAnimalLots(lots []model.PetLot, animal string, amount int64) ([]model.PetLot, []model.PetLot, bool) {
+	remaining := append([]model.PetLot(nil), lots...)
+	moved := make([]model.PetLot, 0)
+	left := amount
+	for i := range remaining {
+		if remaining[i].Type != animal || left == 0 {
+			continue
+		}
+		count := remaining[i].Count
+		if count > left {
+			count = left
+		}
+		moved = append(moved, model.PetLot{Type: animal, Count: count, ProductionAt: remaining[i].ProductionAt})
+		remaining[i].Count -= count
+		left -= count
+	}
+	if left > 0 {
+		return nil, nil, false
+	}
+	kept := remaining[:0]
+	for _, lot := range remaining {
+		if lot.Count > 0 {
+			kept = append(kept, lot)
+		}
+	}
+	return kept, moved, true
+}
+
+func (s *WalletService) creditAnimals(ctx context.Context, telegramID int64, moved []model.PetLot) (bool, error) {
+	for attempt := 0; attempt < 5; attempt++ {
+		recipient, err := s.GetAccount(ctx, telegramID)
+		if err != nil {
+			return false, err
+		}
+		var count int64
+		for _, lot := range recipient.PetLots {
+			count += lot.Count
+		}
+		for _, lot := range moved {
+			count += lot.Count
+		}
+		if count > MaximumAnimals {
+			return false, nil
+		}
+		lots := append(append([]model.PetLot(nil), recipient.PetLots...), moved...)
+		updated, err := s.collection.UpdateOne(ctx, bson.M{"telegram_id": telegramID, "$or": bson.A{
+			bson.M{"revision": recipient.Revision}, bson.M{"revision": bson.M{"$exists": false}},
+		}}, bson.M{"$inc": bson.M{"revision": 1}, "$set": bson.M{"pet_lots": lots, "updated_at": time.Now().UTC()}})
+		if err != nil {
+			return false, fmt.Errorf("credit animal transfer: %w", err)
+		}
+		if updated.MatchedCount == 1 {
+			return true, nil
+		}
+	}
+	return false, fmt.Errorf("credit animal transfer: recipient account changed repeatedly, retry")
+}
+
+func (s *WalletService) restoreAnimals(ctx context.Context, telegramID int64, moved []model.PetLot) error {
+	for attempt := 0; attempt < 5; attempt++ {
+		account, err := s.GetAccount(ctx, telegramID)
+		if err != nil {
+			return err
+		}
+		lots := append(append([]model.PetLot(nil), account.PetLots...), moved...)
+		updated, err := s.collection.UpdateOne(ctx, bson.M{"telegram_id": telegramID, "$or": bson.A{
+			bson.M{"revision": account.Revision}, bson.M{"revision": bson.M{"$exists": false}},
+		}}, bson.M{"$inc": bson.M{"revision": 1}, "$set": bson.M{"pet_lots": lots, "updated_at": time.Now().UTC()}})
+		if err != nil {
+			return err
+		}
+		if updated.MatchedCount == 1 {
+			return nil
+		}
+	}
+	return fmt.Errorf("sender account changed repeatedly while restoring animals")
 }
 
 func (s *WalletService) SettleRoll(ctx context.Context, telegramID, bet int64, won bool) (bool, error) {

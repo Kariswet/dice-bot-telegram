@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"time"
 
+	"dice-bot-telegram/model"
 	"dice-bot-telegram/service"
 )
 
@@ -83,6 +84,8 @@ func (c *TelegramController) handleUpdate(ctx context.Context, update service.Up
 		return c.pet(ctx, message, cmd)
 	case "item":
 		return c.item(ctx, message, cmd)
+	case "send":
+		return c.send(ctx, message, cmd)
 	case "harvest":
 		return c.harvest(ctx, message)
 	case "sell":
@@ -288,6 +291,86 @@ func (c *TelegramController) item(ctx context.Context, message *service.Message,
 	}
 	return c.sendUserMessage(ctx, message,
 		fmt.Sprintf("🎒 Inventaris\n\n🥚 Telur: %d\n🥛 Susu: %d\n🧶 Wol: %d\n📻 Radio: %d\n🌱 Pupuk: %d\n\n/item use radio [jumlah] — percepat produksi 6 jam per radio\n/item use fertilizer [jumlah] — percepat produksi 3 jam per pupuk\n/sell egg|milk|wool <jumlah|all> — jual hasil ternak", account.Eggs, account.Milk, account.Wool, account.Items["radio"], account.Items["fertilizer"]))
+}
+
+func (c *TelegramController) send(ctx context.Context, message *service.Message, cmd service.Command) error {
+	recipient, err := c.wallet.GetAccountByUsername(ctx, cmd.Recipient)
+	if err == service.ErrNotRegistered {
+		return c.sendUserMessage(ctx, message, fmt.Sprintf("User @%s belum terdaftar.", cmd.Recipient))
+	}
+	if err != nil {
+		return err
+	}
+	if recipient.TelegramID == message.From.ID {
+		return c.sendUserMessage(ctx, message, "Kamu tidak bisa mengirim hadiah ke akun sendiri.")
+	}
+	sender, err := c.wallet.GetAccount(ctx, message.From.ID)
+	if err == service.ErrNotRegistered {
+		return c.sendNotRegistered(ctx, message)
+	}
+	if err != nil {
+		return err
+	}
+
+	var sent bool
+	var description string
+	switch cmd.TransferType {
+	case "gold":
+		if sender.Balance < cmd.Amount {
+			return c.sendUserMessage(ctx, message, fmt.Sprintf("Saldo tidak cukup untuk dikirim. Saldo kamu: %d koin.", sender.Balance))
+		}
+		sent, err = c.wallet.TransferGold(ctx, message.From.ID, recipient.TelegramID, cmd.Amount)
+		description = fmt.Sprintf("%d koin", cmd.Amount)
+	case "item":
+		available := itemCount(sender, cmd.Item)
+		if available < cmd.Amount {
+			return c.sendUserMessage(ctx, message, fmt.Sprintf("Item %s tidak cukup. Stok kamu: %d.", cmd.Item, available))
+		}
+		sent, err = c.wallet.TransferItem(ctx, message.From.ID, recipient.TelegramID, cmd.Item, cmd.Amount)
+		description = fmt.Sprintf("%d %s", cmd.Amount, cmd.Item)
+	case "pet":
+		available := animalCount(sender, cmd.Animal)
+		if available < cmd.Amount {
+			return c.sendUserMessage(ctx, message, fmt.Sprintf("Jumlah %s tidak cukup untuk dikirim. Kamu punya %d.", cmd.Animal, available))
+		}
+		if animalCount(recipient, "")+cmd.Amount > service.MaximumAnimals {
+			return c.sendUserMessage(ctx, message, "Kandang penerima tidak cukup. Batasnya 100 hewan.")
+		}
+		sent, err = c.wallet.TransferAnimal(ctx, message.From.ID, recipient.TelegramID, cmd.Animal, cmd.Amount)
+		description = fmt.Sprintf("%d %s", cmd.Amount, cmd.Animal)
+	default:
+		return c.sendUserMessage(ctx, message, "Jenis hadiah tidak dikenal.")
+	}
+	if err != nil {
+		return err
+	}
+	if !sent {
+		return c.sendUserMessage(ctx, message, "Pengiriman gagal karena data berubah. Cek saldo atau item lalu coba lagi.")
+	}
+	return c.sendUserMessage(ctx, message, fmt.Sprintf("🎁 Berhasil mengirim %s kepada @%s.", description, cmd.Recipient))
+}
+
+func itemCount(account model.UserAccount, item string) int64 {
+	switch item {
+	case "egg":
+		return account.Eggs
+	case "milk":
+		return account.Milk
+	case "wool":
+		return account.Wool
+	default:
+		return account.Items[item]
+	}
+}
+
+func animalCount(account model.UserAccount, animal string) int64 {
+	var count int64
+	for _, lot := range account.PetLots {
+		if animal == "" || lot.Type == animal {
+			count += lot.Count
+		}
+	}
+	return count
 }
 
 func (c *TelegramController) harvest(ctx context.Context, message *service.Message) error {
@@ -517,7 +600,7 @@ func (c *TelegramController) gift(ctx context.Context, message *service.Message)
 	if !claimed {
 		return c.sendUserMessage(ctx, message, "🎁 Hadiah kejutanmu sudah pernah diklaim. Hadiah ini hanya tersedia sekali per akun.")
 	}
-	return c.sendUserMessage(ctx, message, fmt.Sprintf("🎉 Hadiah kejutan untukmu!\n\n+5.000 koin\nSaldo sekarang: %d koin", balance))
+	return c.sendUserMessage(ctx, message, fmt.Sprintf("🎉 Hadiah kejutan untukmu!\n\n+10.000 koin\nSaldo sekarang: %d koin", balance))
 }
 
 func (c *TelegramController) raid(ctx context.Context, message *service.Message, tier string) error {
@@ -709,7 +792,7 @@ ACCOUNT
 /register — buat akun, saldo awal 1.000 koin
 /balance — saldo dan statistik
 /daily — klaim 500 koin setiap 24 jam
-/gift — klaim hadiah kejutan 5.000 koin, satu kali per akun
+/gift — klaim hadiah kejutan 10.000 koin, satu kali per akun
 
 GAMES
 /play [game] [bet] — contoh: /play dart 100
@@ -744,6 +827,11 @@ FARM
 /sell <egg|milk|wool> <amount|all> — jual hasil ternak
 /sell animal <animal> [amount] — jual ternak hidup di bawah harga beli
 /sell meat <animal> [amount] — potong dan jual daging; ternak akan hilang
+
+SEND
+/send <username> gold <amount> — kirim koin ke akun terdaftar
+/send <username> item <egg|milk|wool|radio|fertilizer> <amount> — kirim item
+/send <username> pet <chicken|cow|sheep> [amount] — kirim ternak
 
 Pinjaman yang lewat tenggat mendapat peringatan dan blokir pinjaman baru selama 48 jam tanpa denda.`
 
