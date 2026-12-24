@@ -1,0 +1,205 @@
+basePath: /
+definitions:
+  model.MetadataResponse:
+    properties:
+      message:
+        type: string
+      status:
+        type: boolean
+      time_execution:
+        type: string
+    type: object
+  model.Response:
+    properties:
+      data: {}
+      metadata:
+        $ref: '#/definitions/model.MetadataResponse'
+    type: object
+info:
+  contact: {}
+  description: REST API for the RPG Crawler Telegram Mini App.
+  title: RPG Crawler API
+  version: "1.0"
+paths:
+  /api/v1/actions/attack:
+    post:
+      parameters:
+      - description: Raw Telegram.WebApp.initData
+        in: header
+        name: X-Telegram-Init-Data
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.Response'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.Response'
+      summary: Attack the current enemy
+      tags:
+      - actions
+  /api/v1/actions/escape:
+    post:
+      parameters:
+      - description: Raw Telegram.WebApp.initData
+        in: header
+        name: X-Telegram-Init-Data
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.Response'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.Response'
+      summary: Escape from the dungeon
+      tags:
+      - actions
+  /api/v1/actions/potion:
+    post:
+      parameters:
+      - description: Raw Telegram.WebApp.initData
+        in: header
+        name: X-Telegram-Init-Data
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.Response'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.Response'
+      summary: Use a potion
+      tags:
+      - actions
+  /api/v1/actions/rest:
+    post:
+      parameters:
+      - description: Raw Telegram.WebApp.initData
+        in: header
+        name: X-Telegram-Init-Data
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.Response'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.Response'
+      summary: Rest outside the dungeon
+      tags:
+      - actions
+  /api/v1/dungeon/start:
+    post:
+      parameters:
+      - description: Raw Telegram.WebApp.initData
+        in: header
+        name: X-Telegram-Init-Data
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.Response'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.Response'
+      summary: Start or resume a dungeon encounter
+      tags:
+      - dungeon
+  /api/v1/player:
+    get:
+      parameters:
+      - description: Raw Telegram.WebApp.initData
+        in: header
+        name: X-Telegram-Init-Data
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.Response'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/model.Response'
+      summary: Get the current player
+      tags:
+      - player
+  /api/v1/session:
+    post:
+      description: Validates Telegram Mini App initData and creates a player on first
+        use.
+      parameters:
+      - description: Raw Telegram.WebApp.initData
+        in: header
+        name: X-Telegram-Init-Data
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Response'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/model.Response'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/model.Response'
+      summary: Open or resume a player session
+      tags:
+      - player
+  /health:
+    get:
+      description: Public liveness check for the API process.
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/model.Response'
+      summary: Health check
+      tags:
+      - system
+swagger: "2.0"

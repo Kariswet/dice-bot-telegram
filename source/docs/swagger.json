@@ -1,0 +1,314 @@
+{
+    "swagger": "2.0",
+    "info": {
+        "description": "REST API for the RPG Crawler Telegram Mini App.",
+        "title": "RPG Crawler API",
+        "contact": {},
+        "version": "1.0"
+    },
+    "basePath": "/",
+    "paths": {
+        "/api/v1/actions/attack": {
+            "post": {
+                "tags": [
+                    "actions"
+                ],
+                "summary": "Attack the current enemy",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Raw Telegram.WebApp.initData",
+                        "name": "X-Telegram-Init-Data",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/actions/escape": {
+            "post": {
+                "tags": [
+                    "actions"
+                ],
+                "summary": "Escape from the dungeon",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Raw Telegram.WebApp.initData",
+                        "name": "X-Telegram-Init-Data",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/actions/potion": {
+            "post": {
+                "tags": [
+                    "actions"
+                ],
+                "summary": "Use a potion",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Raw Telegram.WebApp.initData",
+                        "name": "X-Telegram-Init-Data",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/actions/rest": {
+            "post": {
+                "tags": [
+                    "actions"
+                ],
+                "summary": "Rest outside the dungeon",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Raw Telegram.WebApp.initData",
+                        "name": "X-Telegram-Init-Data",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/dungeon/start": {
+            "post": {
+                "tags": [
+                    "dungeon"
+                ],
+                "summary": "Start or resume a dungeon encounter",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Raw Telegram.WebApp.initData",
+                        "name": "X-Telegram-Init-Data",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/player": {
+            "get": {
+                "tags": [
+                    "player"
+                ],
+                "summary": "Get the current player",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Raw Telegram.WebApp.initData",
+                        "name": "X-Telegram-Init-Data",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/session": {
+            "post": {
+                "description": "Validates Telegram Mini App initData and creates a player on first use.",
+                "tags": [
+                    "player"
+                ],
+                "summary": "Open or resume a player session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Raw Telegram.WebApp.initData",
+                        "name": "X-Telegram-Init-Data",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/health": {
+            "get": {
+                "description": "Public liveness check for the API process.",
+                "tags": [
+                    "system"
+                ],
+                "summary": "Health check",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.Response"
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "definitions": {
+        "model.MetadataResponse": {
+            "type": "object",
+            "properties": {
+                "message": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "boolean"
+                },
+                "time_execution": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.Response": {
+            "type": "object",
+            "properties": {
+                "data": {},
+                "metadata": {
+                    "$ref": "#/definitions/model.MetadataResponse"
+                }
+            }
+        }
+    }
+}
