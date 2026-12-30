@@ -88,6 +88,8 @@ type Command struct {
 	ItemUse      bool
 	Recipient    string
 	TransferType string
+	Crop         string
+	FarmPlant    bool
 }
 
 func ParseCommand(text string) (Command, bool) {
@@ -176,6 +178,22 @@ func ParseCommand(text string) (Command, bool) {
 			return Command{}, false
 		}
 		return Command{Name: name}, true
+	case "farm":
+		if len(fields) == 1 {
+			return Command{Name: name}, true
+		}
+		if (len(fields) != 3 && len(fields) != 4) || !strings.EqualFold(fields[1], "plant") || !supportedCrop(fields[2]) {
+			return Command{}, false
+		}
+		amount := int64(1)
+		if len(fields) == 4 {
+			parsed, err := strconv.ParseInt(fields[3], 10, 64)
+			if err != nil || parsed <= 0 || parsed > 100 {
+				return Command{}, false
+			}
+			amount = parsed
+		}
+		return Command{Name: name, FarmPlant: true, Crop: strings.ToLower(fields[2]), Amount: amount}, true
 	case "item":
 		if len(fields) == 1 {
 			return Command{Name: name}, true
@@ -240,10 +258,14 @@ func supportedFarmItem(item string) bool {
 	return strings.EqualFold(item, "radio") || strings.EqualFold(item, "fertilizer")
 }
 
+func supportedCrop(crop string) bool {
+	return strings.EqualFold(crop, "wheat") || strings.EqualFold(crop, "corn") || strings.EqualFold(crop, "carrot")
+}
+
 const DefaultBet = int64(100)
 
 func supportedAnimal(animal string) bool {
-	return strings.EqualFold(animal, "chicken") || strings.EqualFold(animal, "cow") || strings.EqualFold(animal, "sheep")
+	return strings.EqualFold(animal, "chicken") || strings.EqualFold(animal, "cow") || strings.EqualFold(animal, "sheep") || strings.EqualFold(animal, "duck") || strings.EqualFold(animal, "goat")
 }
 
 func animalType(animal string) string {
@@ -323,7 +345,7 @@ func gameEmoji(game string) (string, bool) {
 
 func supportedProduct(product string) bool {
 	switch strings.ToLower(product) {
-	case "egg", "milk", "wool":
+	case "egg", "milk", "wool", "wheat", "corn", "carrot":
 		return true
 	default:
 		return false
