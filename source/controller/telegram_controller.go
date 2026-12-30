@@ -213,7 +213,7 @@ func (c *TelegramController) pet(ctx context.Context, message *service.Message, 
 			animalCount += lot.Count
 		}
 		if animalCount+cmd.Amount > service.MaximumAnimals {
-			return c.sendUserMessage(ctx, message, "Kandang sudah penuh. Batasnya 100 hewan.")
+			return c.sendUserMessage(ctx, message, "Kandang sudah penuh. Batasnya 1000 hewan.")
 		}
 		price := animalPrice(cmd.Animal) * cmd.Amount
 		if account.Balance < price {
@@ -334,7 +334,7 @@ func (c *TelegramController) send(ctx context.Context, message *service.Message,
 			return c.sendUserMessage(ctx, message, fmt.Sprintf("Jumlah %s tidak cukup untuk dikirim. Kamu punya %d.", cmd.Animal, available))
 		}
 		if animalCount(recipient, "")+cmd.Amount > service.MaximumAnimals {
-			return c.sendUserMessage(ctx, message, "Kandang penerima tidak cukup. Batasnya 100 hewan.")
+			return c.sendUserMessage(ctx, message, "Kandang penerima tidak cukup. Batasnya 1000 hewan.")
 		}
 		sent, err = c.wallet.TransferAnimal(ctx, message.From.ID, recipient.TelegramID, cmd.Animal, cmd.Amount)
 		description = fmt.Sprintf("%d %s", cmd.Amount, cmd.Animal)
@@ -789,9 +789,9 @@ func (c *TelegramController) sendDelayedUserMessage(ctx context.Context, message
 const helpText = `🎲 Bot Dadu Grup
 
 ACCOUNT
-/register — buat akun, saldo awal 1.000 koin
+/register — buat akun, saldo awal 5.000 koin
 /balance — saldo dan statistik
-/daily — klaim 500 koin setiap 24 jam
+/daily — klaim 2500 koin setiap 24 jam
 /gift — klaim hadiah kejutan 10.000 koin, satu kali per akun
 
 GAMES
@@ -813,13 +813,13 @@ Biaya masuk: easy 100, normal 300, hard 500 koin. Maksimal 3 raid per hari untuk
 Hadiah koin: easy 75–175, normal 125–300, hard 350–700. Peluang mendapat tepat 1 egg/milk/wool hanya 3%; biasanya hasil ternak datang 2–3 sejenis atau dua jenis masing-masing 1. Kadang item disertai 125–350 koin (jumlah menyesuaikan tingkat raid). Raid juga bisa memberi hewan, radio, pupuk, atau kerugian.
 
 LOANS
-/borrow <amount> — pinjam maksimal 10.000 koin, jatuh tempo 24 jam
+/borrow <amount> — pinjam maksimal 1.000.000 koin, jatuh tempo 24 jam
 /debt — cek hutang dan tenggat
 /pay <amount|all> — cicil atau lunasi
 
 FARM
 /pet — lihat daftar ternak
-/pet <chicken|cow|sheep> [amount] — beli 1 atau beberapa (maksimal 100 ternak)
+/pet <chicken|cow|sheep> [amount] — beli 1 atau beberapa (maksimal 1000 ternak)
 /harvest — ambil telur, susu, dan wol yang diproduksi tiap 12 jam
 /item — lihat telur, susu, wol, dan item dari raid
 /item use radio [amount] — percepat produksi ternak 6 jam per radio

@@ -19,10 +19,10 @@ import (
 
 const (
 	AccountCollection  = "telegram_dice_users"
-	StartingBalance    = int64(1000)
-	DailyReward        = int64(500)
+	StartingBalance    = int64(5000)
+	DailyReward        = int64(2500)
 	DailyCooldown      = 24 * time.Hour
-	MaximumLoan        = int64(10000)
+	MaximumLoan        = int64(1000000)
 	LoanTerm           = 24 * time.Hour
 	LoanBlockDuration  = 48 * time.Hour
 	ChickenPrice       = int64(300)
@@ -37,9 +37,9 @@ const (
 	EggSellPrice       = int64(25)
 	MilkSellPrice      = int64(35)
 	WoolSellPrice      = int64(30)
-	MaximumAnimals     = 100
+	MaximumAnimals     = 1000
 	PetProductionRate  = 12 * time.Hour
-	MaximumDailyRaids  = 3
+	MaximumDailyRaids  = 10
 )
 
 var ErrNotRegistered = errors.New("user is not registered")
